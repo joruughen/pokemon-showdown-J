@@ -71,7 +71,9 @@ export const State = new class {
 		// else has been deserialized to avoid anything accidentally `add`-ing to it.
 		state.log = battle.log;
 		state.queue = this.serializeWithRefs(battle.queue.list, battle);
-		state.formatid = battle.format.id;
+		// Royale: keep custom rules (e.g. `Player Count = N`), which can change the number of sides
+		state.formatid = battle.format.customRules?.length ?
+			`${battle.format.id}@@@${battle.format.customRules.join(',')}` : battle.format.id;
 		return state;
 	}
 

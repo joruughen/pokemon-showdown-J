@@ -91,6 +91,11 @@ export class BattleStream extends Streams.ObjectReadWriteStream<string> {
 		case 'p2':
 		case 'p3':
 		case 'p4':
+		// Royale: free-for-all battles can have up to 8 players
+		case 'p5':
+		case 'p6':
+		case 'p7':
+		case 'p8':
 			if (message === 'undo') {
 				this.battle!.undoChoice(type);
 			} else {
@@ -144,6 +149,15 @@ export class BattleStream extends Streams.ObjectReadWriteStream<string> {
 				const p2active = p2?.active[0];
 				const p3active = p3?.active[0];
 				const p4active = p4?.active[0];
+				// Royale: p5-p8
+				const p5 = battle.sides[4];
+				const p6 = battle.sides[5];
+				const p7 = battle.sides[6];
+				const p8 = battle.sides[7];
+				const p5active = p5?.active[0];
+				const p6active = p6?.active[0];
+				const p7active = p7?.active[0];
+				const p8active = p8?.active[0];
 				const toID = battle.toID;
 				const player = (input: string) => {
 					input = toID(input);
@@ -392,8 +406,14 @@ export class BattleStream extends Streams.ObjectReadWriteStream<string> {
 /**
  * Splits a BattleStream into omniscient, spectator, p1, p2, p3 and p4
  * streams, for ease of consumption.
+ * Royale: also p5..p8 (only used in free-for-all battles with more than 4 players).
  */
 export function getPlayerStreams(stream: BattleStream) {
+	const playerStream = (id: SideID) => new Streams.ObjectReadWriteStream({
+		write(data: string) {
+			void stream.write(data.replace(/(^|\n)/g, `$1>${id} `));
+		},
+	});
 	const streams = {
 		omniscient: new Streams.ObjectReadWriteStream({
 			write(data: string) {
@@ -426,19 +446,29 @@ export function getPlayerStreams(stream: BattleStream) {
 				void stream.write(data.replace(/(^|\n)/g, `$1>p4 `));
 			},
 		}),
+		// Royale: p5-p8
+		p5: playerStream('p5'),
+		p6: playerStream('p6'),
+		p7: playerStream('p7'),
+		p8: playerStream('p8'),
 	};
 	(async () => {
 		for await (const chunk of stream) {
 			const [type, data] = Utils.splitFirst(chunk, `\n`);
 			switch (type) {
 			case 'update':
-				const channelMessages = extractChannelMessages(data, [-1, 0, 1, 2, 3, 4]);
+				// Royale: channels p1-p8
+				const channelMessages = extractChannelMessages(data, [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
 				streams.omniscient.push(channelMessages[-1].join('\n'));
 				streams.spectator.push(channelMessages[0].join('\n'));
 				streams.p1.push(channelMessages[1].join('\n'));
 				streams.p2.push(channelMessages[2].join('\n'));
 				streams.p3.push(channelMessages[3].join('\n'));
 				streams.p4.push(channelMessages[4].join('\n'));
+				streams.p5.push(channelMessages[5].join('\n'));
+				streams.p6.push(channelMessages[6].join('\n'));
+				streams.p7.push(channelMessages[7].join('\n'));
+				streams.p8.push(channelMessages[8].join('\n'));
 				break;
 			case 'sideupdate':
 				const [side, sideData] = Utils.splitFirst(data, `\n`);

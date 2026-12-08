@@ -639,6 +639,9 @@ export const Teams = new class Teams {
 			TeamGenerator = require(`../data/random-battles/gen9cap/teams`).default;
 		} else if (formatID.includes('gen9freeforallrandombattle')) {
 			TeamGenerator = require(`../data/random-battles/gen9ffa/teams`).default;
+		} else if (mod === 'royale' || formatID.includes('randomroyale')) {
+			// Royale: multi-era generator for [Gen 9] Random Royale (docs/royale/CONTRACT.md)
+			TeamGenerator = require(`../data/random-battles/royale/teams`).default;
 		} else {
 			TeamGenerator = require(`../data/random-battles/${mod}/teams`).default;
 		}

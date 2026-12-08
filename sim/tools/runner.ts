@@ -31,6 +31,11 @@ export interface RunnerOptions {
 	p2options?: AIOptions;
 	p3options?: AIOptions;
 	p4options?: AIOptions;
+	// Royale: free-for-all battles can have up to 8 players
+	p5options?: AIOptions;
+	p6options?: AIOptions;
+	p7options?: AIOptions;
+	p8options?: AIOptions;
 	input?: boolean;
 	output?: boolean;
 	error?: boolean;
@@ -45,10 +50,8 @@ export class Runner {
 	};
 
 	private readonly prng: PRNG;
-	private readonly p1options: AIOptions;
-	private readonly p2options: AIOptions;
-	private readonly p3options: AIOptions;
-	private readonly p4options: AIOptions;
+	// Royale: options for p1..p8 (index 0 = p1)
+	private readonly playerOptions: AIOptions[];
 	private readonly format: string;
 	private readonly input: boolean;
 	private readonly output: boolean;
@@ -59,10 +62,11 @@ export class Runner {
 		this.format = options.format;
 
 		this.prng = PRNG.get(options.prng);
-		this.p1options = { ...Runner.AI_OPTIONS, ...options.p1options };
-		this.p2options = { ...Runner.AI_OPTIONS, ...options.p2options };
-		this.p3options = { ...Runner.AI_OPTIONS, ...options.p3options };
-		this.p4options = { ...Runner.AI_OPTIONS, ...options.p4options };
+		this.playerOptions = [];
+		for (let i = 1; i <= 8; i++) {
+			const playerOptions = options[`p${i}options` as 'p1options'];
+			this.playerOptions.push({ ...Runner.AI_OPTIONS, ...playerOptions });
+		}
 
 		this.input = !!options.input;
 		this.output = !!options.output;
@@ -86,47 +90,22 @@ export class Runner {
 		// @ts-expect-error - DualStream implements everything relevant from BattleStream.
 		const streams = BattleStreams.getPlayerStreams(battleStream);
 		const spec = { formatid: format, seed: this.prng.getSeed() };
-		const is4P = Dex.formats.get(format).playerCount > 2;
-		const p1spec = this.getPlayerSpec("Bot 1", this.p1options);
-		const p2spec = this.getPlayerSpec("Bot 2", this.p2options);
-		let p3spec: typeof p1spec, p4spec: typeof p1spec;
-		if (is4P) {
-			p3spec = this.getPlayerSpec("Bot 3", this.p3options);
-			p4spec = this.getPlayerSpec("Bot 4", this.p4options);
-		}
-
-		const p1 = this.p1options.createAI(
-			streams.p1, { seed: this.newSeed(), ...this.p1options }
-		);
-		const p2 = this.p2options.createAI(
-			streams.p2, { seed: this.newSeed(), ...this.p2options }
-		);
-		let p3: RandomPlayerAI, p4: RandomPlayerAI;
-		if (is4P) {
-			p3 = this.p4options.createAI(
-				streams.p3, { seed: this.newSeed(), ...this.p3options }
-			);
-			p4 = this.p4options.createAI(
-				streams.p4, { seed: this.newSeed(), ...this.p4options }
-			);
-		}
+		// Royale: N players (2, 4, or 2-8 in free-for-all). Seeds are drawn in the same order as before:
+		// all player specs first, then all AI seeds.
+		const playerCount = Dex.formats.get(format).playerCount;
+		const playerIDs: SideID[] = [];
+		for (let i = 1; i <= playerCount; i++) playerIDs.push(`p${i}` as SideID);
+		const specs = playerIDs.map((id, i) => this.getPlayerSpec(`Bot ${i + 1}`, this.playerOptions[i]));
+		// (this also fixes p3 being created with p4's createAI)
+		const ais = playerIDs.map((id, i) => this.playerOptions[i].createAI(
+			streams[id], { seed: this.newSeed(), ...this.playerOptions[i] }
+		));
 		// TODO: Use `await Promise.race([streams.omniscient.read(), p1, p2])` to avoid
 		// leaving these promises dangling once it no longer causes memory leaks (v8#9069).
-		void p1.start();
-		void p2.start();
-		if (is4P) {
-			void p3!.start();
-			void p4!.start();
-		}
+		for (const ai of ais) void ai.start();
 
-		let initMessage = `>start ${JSON.stringify(spec)}\n` +
-			`>player p1 ${JSON.stringify(p1spec)}\n` +
-			`>player p2 ${JSON.stringify(p2spec)}`;
-		if (is4P) {
-			initMessage += `\n` +
-				`>player p3 ${JSON.stringify(p3spec!)}\n` +
-				`>player p4 ${JSON.stringify(p4spec!)}`;
-		}
+		const initMessage = `>start ${JSON.stringify(spec)}\n` +
+			playerIDs.map((id, i) => `>player ${id} ${JSON.stringify(specs[i])}`).join('\n');
 		void streams.omniscient.write(initMessage);
 
 		for await (const chunk of streams.omniscient) {

@@ -751,7 +751,8 @@ export class Pokemon {
 	}
 
 	adjacentFoes(): Pokemon[] {
-		if (this.battle.activePerHalf <= 2) return this.side.foes();
+		// Royale: every foe is adjacent in free-for-all (any number of players)
+		if (this.battle.activePerHalf <= 2 || this.battle.gameType === 'freeforall') return this.side.foes();
 		return this.side.foes().filter(foe => this.isAdjacent(foe));
 	}
 
@@ -761,7 +762,8 @@ export class Pokemon {
 
 	isAdjacent(pokemon2: Pokemon) {
 		if (this.fainted || pokemon2.fainted) return false;
-		if (this.battle.activePerHalf <= 2) return this !== pokemon2;
+		// Royale: every Pokemon is adjacent in free-for-all (any number of players)
+		if (this.battle.activePerHalf <= 2 || this.battle.gameType === 'freeforall') return this !== pokemon2;
 		if (this.side === pokemon2.side) return Math.abs(this.position - pokemon2.position) === 1;
 		return Math.abs(this.position + pokemon2.position + 1 - this.side.active.length) <= 1;
 	}
@@ -789,17 +791,17 @@ export class Pokemon {
 	}
 
 	getAtLoc(targetLoc: number) {
-		let side = this.battle.sides[targetLoc < 0 ? this.side.n % 2 : (this.side.n + 1) % 2];
-		targetLoc = Math.abs(targetLoc);
-		if (targetLoc > side.active.length) {
-			targetLoc -= side.active.length;
-			side = this.battle.sides[side.n + 2];
-		}
-		return side.active[targetLoc - 1];
+		// Royale: generalised to N sides. Side n is in half `n % 2`, column `floor(n / 2)`;
+		// each column of a half holds `active.length` positions.
+		const half = targetLoc < 0 ? this.side.n % 2 : (this.side.n + 1) % 2;
+		const perSide = this.battle.sides[half].active.length;
+		const index = Math.abs(targetLoc) - 1;
+		const side = this.battle.sides[half + 2 * Math.floor(index / perSide)];
+		return side?.active[index % perSide];
 	}
 
 	/**
-	 * Returns a relative location: 1-3, positive for foe, and negative for ally.
+	 * Returns a relative location: 1-3 (Royale: 1-4 in free-for-all), positive for foe, and negative for ally.
 	 * Use `getAtLoc` to reverse.
 	 */
 	getLocOf(target: Pokemon) {
@@ -832,6 +834,11 @@ export class Pokemon {
 			// falls through
 		case 'allAdjacentFoes':
 			targets.push(...this.adjacentFoes());
+			// Royale: Close Range Mod - in free-for-all, spread moves only reach columns within 1 (both halves)
+			if (this.battle.gameType === 'freeforall' && this.battle.ruleTable.has('royalecloserangemod')) {
+				const column = Math.floor(this.side.n / 2);
+				targets = targets.filter(pokemon => Math.abs(Math.floor(pokemon.side.n / 2) - column) <= 1);
+			}
 			if (targets.length && !targets.includes(target)) {
 				this.battle.retargetLastMove(targets[targets.length - 1]);
 			}
@@ -2189,7 +2196,9 @@ export class Pokemon {
 
 	isSkyDropped() {
 		if (this.volatiles['skydrop']) return true;
-		for (const foeActive of this.side.foe.active) {
+		// Royale: in free-for-all, any foe can be the Sky Drop user
+		const foeActives = this.battle.gameType === 'freeforall' ? this.side.foes(true) : this.side.foe.active;
+		for (const foeActive of foeActives) {
 			if (foeActive.volatiles['skydrop']?.source === this) {
 				return true;
 			}

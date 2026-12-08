@@ -56,7 +56,7 @@ export const roomlogTable = roomlogDB?.getTable<RoomlogRow>('roomlogs');
 export class Roomlog {
 	/**
 	 * Battle rooms are multichannel, which means their logs are split
-	 * into four channels, public, p1, p2, full.
+	 * into channels: public, p1 to p8 (Royale: up to 8 players), full.
 	 */
 	readonly isMultichannel: boolean;
 	/**

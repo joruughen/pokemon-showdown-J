@@ -3,7 +3,225 @@
 import type { Learnset } from "../sim/dex-species";
 
 // The list of formats is stored in config/formats.js
+// Royale: begin — [Gen 9] Random Royale rules (inlined: data files must not import). Contract: docs/royale/CONTRACT.md
+
+const ROYALE_ERAS = [5, 6, 7, 8, 9] as const;
+const ROYALE_GIMMICKS = ['mega', 'z', 'dynamax', 'tera'] as const;
+
+function parseSlashList(value: string) {
+	return value.split('/').map(v => v.trim().toLowerCase()).filter(Boolean);
+}
+
+/** Era of a Pokémon (set.royaleEra, written by the generator). Missing or invalid counts as era 9. */
+function getRoyaleEra(pokemon: Pokemon): number {
+	const era = Number((pokemon.set as any)?.royaleEra);
+	return (ROYALE_ERAS as readonly number[]).includes(era) ? era : 9;
+}
+
+/**
+ * Distinct ModifyDamage priorities for Harass and Revenge: equal-priority handlers are tie-shuffled with the PRNG,
+ * which would make the random sequence depend on which of the two rules are active.
+ * (Spread because FormatData has no typed `onModifyDamagePriority`.)
+ */
+function modifyDamagePriority(onModifyDamagePriority: number) {
+	return { onModifyDamagePriority };
+}
+
+/** Name shown in messages (respects Illusion). */
+function royaleName(pokemon: Pokemon) {
+	return (pokemon.illusion || pokemon).name;
+}
+
+/** Sends `text` as a battle message at most once per (key, turn); the memory lives in the calling rule's effect state. */
+function royaleSayOnce(battle: Battle, key: string, text: string) {
+	const said = battle.effectState.said || (battle.effectState.said = {});
+	if (said[key] === battle.turn) return;
+	said[key] = battle.turn;
+	battle.add('-message', text);
+}
+
+function minRule(name: string, id: string) {
+	return {
+		effectType: 'ValidatorRule' as const,
+		name,
+		desc: `Royale: guarantee at least N Pokémon per team that can use this gimmick (0–6).`,
+		hasValue: 'integer' as const,
+		onValidateRule(this: any, value: string) {
+			const n = parseInt(value);
+			if (n < 0 || n > 6) throw new Error(`${name} must be between 0 and 6.`);
+			const gimmicks = parseSlashList(this.ruleTable.valueRules.get('royalegimmicks') || '');
+			if (n > 0 && !gimmicks.includes(id)) throw new Error(`${name} needs "${id}" in Royale Gimmicks.`);
+		},
+	};
+}
+
+const RoyaleRulesets: import("../sim/dex-formats").FormatDataTable = {
+	royaleeras: {
+		effectType: 'ValidatorRule',
+		name: 'Royale Eras',
+		desc: "Royale: random-battle eras (generations) Pokémon are drawn from, e.g. 5/6/7/8/9. Each Pokémon brings its era's set and gimmick.",
+		hasValue: true,
+		onValidateRule(value) {
+			const eras = [...new Set(parseSlashList(value).map(Number))].sort((a, b) => a - b);
+			if (!eras.length || eras.some(e => !(ROYALE_ERAS as readonly number[]).includes(e))) {
+				throw new Error(`Royale Eras must be a /-separated subset of ${ROYALE_ERAS.join('/')}.`);
+			}
+			return eras.join('/');
+		},
+	},
+	royaleeraweights: {
+		effectType: 'ValidatorRule',
+		name: 'Royale Era Weights',
+		desc: "Royale: 'equal' = every selected era is equally likely; 'species' = proportional to the era's number of sets.",
+		hasValue: true,
+		onValidateRule(value) {
+			const v = value.trim().toLowerCase();
+			if (v !== 'equal' && v !== 'species') throw new Error(`Royale Era Weights must be "equal" or "species".`);
+			return v;
+		},
+	},
+	royalegimmicks: {
+		effectType: 'ValidatorRule',
+		name: 'Royale Gimmicks',
+		desc: "Royale: enabled gimmicks, /-separated subset of mega/z/dynamax/tera, or 'none'.",
+		hasValue: true,
+		onValidateRule(value) {
+			const list = parseSlashList(value);
+			if (list.length === 1 && list[0] === 'none') return 'none';
+			if (!list.length || list.some(g => !(ROYALE_GIMMICKS as readonly string[]).includes(g))) {
+				throw new Error(`Royale Gimmicks must be a /-separated subset of ${ROYALE_GIMMICKS.join('/')} or "none".`);
+			}
+			return ROYALE_GIMMICKS.filter(g => list.includes(g)).join('/');
+		},
+	},
+	royaleminmega: minRule('Royale Min Mega', 'mega'),
+	royaleminz: minRule('Royale Min Z', 'z'),
+	royalemindynamax: minRule('Royale Min Dynamax', 'dynamax'),
+	royalemintera: minRule('Royale Min Tera', 'tera'),
+	royaleeratraits: {
+		effectType: 'Rule',
+		name: 'Royale Era Traits',
+		desc: "Royale: each Pokémon keeps the types and base stats of its era (e.g. Gen 5 Clefairy is Normal-type).",
+		// Royale: applied through ModifySpecies, so it also holds after switching, Mega Evolution and other forme changes.
+		onModifySpeciesPriority: 3,
+		onModifySpecies(species, target, source, effect) {
+			if (!target) return;
+			// Transform / Imposter copy the other Pokémon's (already era-adjusted) species
+			if (effect && ['imposter', 'transform'].includes(effect.id)) return;
+			const era = getRoyaleEra(target);
+			if (era >= 9) return;
+			const eraSpecies = this.dex.mod(`gen${era}`).species.get(species.name);
+			if (!eraSpecies.exists || eraSpecies.gen > era) return;
+			const sameTypes = eraSpecies.types.join('/') === species.types.join('/');
+			const sameStats = (Object.keys(species.baseStats) as StatID[]).every(
+				stat => eraSpecies.baseStats[stat] === species.baseStats[stat]
+			);
+			if (sameTypes && sameStats) return;
+			return { ...species, types: [...eraSpecies.types], baseStats: { ...eraSpecies.baseStats }, bst: eraSpecies.bst };
+		},
+		onSwitchIn(pokemon) {
+			// let the client know about era types right away (otherwise they are only revealed at the start of the next turn)
+			const types = (pokemon.illusion || pokemon).getTypes(true).join('/');
+			if (types !== pokemon.apparentType) {
+				this.add('-start', pokemon, 'typechange', types, '[silent]', '[from] format: Royale Era Traits');
+				pokemon.apparentType = types;
+			}
+		},
+	},
+	royaleuniquespecies: {
+		effectType: 'ValidatorRule',
+		name: 'Royale Unique Species',
+		desc: "Royale: no species appears more than once in the whole battle (across all players).",
+	},
+	royaleharassmod: {
+		effectType: 'Rule',
+		name: 'Royale Harass Mod',
+		desc: "Royale: each extra player damaging the same Pokémon in one turn deals less: 100/75/50/35%.",
+		// Royale: k = number of distinct OTHER sides (not the attacker's, not the target's) that already damaged the target this turn.
+		...modifyDamagePriority(2),
+		onModifyDamage(damage, source, target, move) {
+			const attackerSides = new Set<Side>();
+			for (const attack of target.attackedBy) {
+				if (!attack.thisTurn || typeof attack.damage !== 'number' || attack.damage <= 0) continue;
+				const side = attack.source.side;
+				if (side !== source.side && side !== target.side) attackerSides.add(side);
+			}
+			const k = Math.min(attackerSides.size, 3);
+			if (!k) return;
+			const mult = [[1, 1], [3, 4], [1, 2], [7, 20]][k];
+			royaleSayOnce(this, `harass:${target.fullname}`,
+				`¡${royaleName(target)} está siendo atacado por varios rivales! El daño que recibe se reduce al ${Math.round(100 * mult[0] / mult[1])} %.`);
+			this.chainModify(mult);
+		},
+	},
+	royalerevengemod: {
+		effectType: 'Rule',
+		name: 'Royale Revenge Mod',
+		desc: "Royale: +25% damage against a player that damaged your active Pokémon this turn or last turn.",
+		// Royale: effectState.hits["<attacker side>><victim side>"] = last turn in which that side damaged that side's active.
+		onDamagingHit(damage, target, source, move) {
+			if (!source || source.side === target.side || !(damage > 0)) return;
+			if (!this.effectState.hits) this.effectState.hits = {};
+			this.effectState.hits[`${source.side.id}>${target.side.id}`] = this.turn;
+		},
+		...modifyDamagePriority(1),
+		onModifyDamage(damage, source, target, move) {
+			const last = this.effectState.hits?.[`${target.side.id}>${source.side.id}`];
+			if (last === undefined || this.turn - last > 1) return;
+			royaleSayOnce(this, `revenge:${target.fullname}`,
+				`¡${royaleName(source)} se venga de ${royaleName(target)}! Su daño aumenta un 25 %.`);
+			this.chainModify([5, 4]);
+		},
+	},
+	royalebountymod: {
+		effectType: 'Rule',
+		name: 'Royale Bounty Mod',
+		desc: "Royale: KOing a Pokémon heals 25% of your active Pokémon's max HP.",
+		onFaint(target, source, effect) {
+			if (!source || source === target || source.side === target.side || !source.hp || !source.isActive) return;
+			const healed = this.heal(Math.floor(source.maxhp / 4), source, source, this.effect);
+			if (healed) {
+				this.add('-message', `¡${royaleName(source)} recupera PS por haber derrotado a ${royaleName(target)}!`);
+			}
+		},
+	},
+	royalecloserangemod: {
+		effectType: 'Rule',
+		name: 'Royale Close Range Mod',
+		desc: "Royale: spread moves only hit Pokémon in neighbouring columns (±1, both rows). Single-target moves reach anyone.",
+	},
+	royalestorm: {
+		effectType: 'Rule',
+		name: 'Royale Storm',
+		desc: "Royale: from turn N, every active Pokémon loses 1/16 max HP per turn, +1/16 every 5 turns. 0 = off.",
+		hasValue: 'integer',
+		onValidateRule(value) {
+			if (parseInt(value) < 0) throw new Error(`Royale Storm must be 0 (off) or a turn number.`);
+		},
+		// Royale: from turn T, at the end of every turn each active Pokémon loses max(1, floor(maxhp * n / 16)),
+		// n = min(4, 1 + floor((turn - T) / 5)). T = 0 turns the storm off. Runs once per active Pokémon (speed order).
+		onResidualOrder: 1,
+		onResidualSubOrder: 5,
+		onResidual(pokemon) {
+			const startTurn = parseInt(this.ruleTable.valueRules.get('royalestorm') || '0');
+			if (!(startTurn > 0) || this.turn < startTurn || !pokemon.hp) return;
+			const n = Math.min(4, 1 + Math.floor((this.turn - startTurn) / 5));
+			const announced: number = this.effectState.announced || 0;
+			if (n > announced) {
+				// first Pokémon processed after the storm starts or intensifies
+				this.effectState.announced = n;
+				this.add('-message', announced ?
+					`¡La tormenta arrecia! Ahora se pierden ${n}/16 de los PS máximos cada turno.` :
+					`¡Se desata la tormenta! Al final de cada turno, todos los Pokémon pierden ${n}/16 de sus PS máximos.`);
+			}
+			this.damage(Math.max(1, Math.floor(pokemon.maxhp * n / 16)), pokemon, null, this.effect);
+		},
+	},
+};
+// Royale: end
+
 export const Rulesets: import('../sim/dex-formats').FormatDataTable = {
+	...RoyaleRulesets, // Royale
 
 	// Rulesets
 	///////////////////////////////////////////////////////////////////
@@ -1637,6 +1855,18 @@ export const Rulesets: import('../sim/dex-formats').FormatDataTable = {
 		},
 	},
 
+	// Royale: number of players in a free-for-all battle (2–8). Read by sim/dex-formats.ts to set Format#playerCount.
+	playercount: {
+		effectType: 'ValidatorRule',
+		name: "Player Count",
+		desc: "Number of players in a free-for-all battle (2 to 8)",
+		hasValue: 'positive-integer',
+		onValidateRule(value) {
+			const count = parseInt(value);
+			if (this.format.gameType !== 'freeforall') throw new Error(`Player Count only works in free-for-all formats.`);
+			if (count < 2 || count > 8) throw new Error(`Player Count must be between 2 and 8.`);
+		},
+	},
 	minsourcegen: {
 		effectType: 'ValidatorRule',
 		name: "Min Source Gen",

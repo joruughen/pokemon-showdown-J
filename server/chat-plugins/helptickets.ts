@@ -19,6 +19,11 @@ const REPORT_NAMECOLORS: { [k: string]: string } = {
 	p2: 'Crimson',
 	p3: '#FBa92C',
 	p4: '#228B22',
+	// Royale: p5..p8
+	p5: '#8A2BE2',
+	p6: '#20B2AA',
+	p7: '#D2691E',
+	p8: '#708090',
 	other: '#00000',
 };
 
@@ -92,7 +97,7 @@ interface BattleInfo {
 	log: string[];
 	url: string;
 	title: string;
-	players: { p1: ID, p2: ID, p3?: ID, p4?: ID };
+	players: { p1: ID, p2: ID } & { [slot in SideID]?: ID }; // Royale: p1..p8
 	pokemon: Record<string, { species: string, name?: string }[]>;
 }
 

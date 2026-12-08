@@ -112,6 +112,22 @@ export const Formats: import('../sim/dex-formats').FormatList = [
 		ruleset: ['Obtainable', 'Species Clause', 'HP Percentage Mod', 'Cancel Mod', 'Sleep Clause Mod', 'Illusion Level Mod'],
 	},
 	{
+		// Royale: multi-era free-for-all random battle for 2–8 players. Contract: docs/royale/CONTRACT.md
+		name: "[Gen 9] Random Royale",
+		desc: "Free-for-all random battle for 2–8 players with Pokémon from several generations, each bringing its era's gimmick.",
+		mod: 'royale',
+		team: 'random',
+		gameType: 'freeforall',
+		tournamentShow: false,
+		rated: false,
+		ruleset: [
+			'Species Clause', 'HP Percentage Mod', 'Cancel Mod', 'Sleep Clause Mod', 'Illusion Level Mod',
+			'Player Count = 4', 'Royale Eras = 5/6/7/8/9', 'Royale Era Weights = equal',
+			'Royale Gimmicks = mega/z/dynamax/tera', 'Royale Era Traits',
+			'Royale Harass Mod', 'Royale Revenge Mod', 'Royale Bounty Mod', 'Royale Storm = 20',
+		],
+	},
+	{
 		name: "[Gen 9] Random Battle (Blitz)",
 		mod: 'gen9',
 		team: 'random',

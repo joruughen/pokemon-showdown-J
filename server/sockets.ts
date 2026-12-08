@@ -23,6 +23,9 @@ import { StaticServer } from '../lib/static-server';
 
 type StreamWorker = ProcessManager.StreamWorker;
 
+// Royale: channel 0 is the spectator view and channels 1..8 are the views of p1..p8
+const CHANNEL_IDS = [0, 1, 2, 3, 4, 5, 6, 7, 8] as ChannelID[];
+
 export const Sockets = new class {
 	async onSpawn(worker: StreamWorker) {
 		const id = worker.workerid;
@@ -254,11 +257,10 @@ export class ServerStream extends Streams.ObjectReadWriteStream<string> {
 			const room = this.rooms.get(roomid);
 			if (!room) return;
 
-			const messages: [string | null, string | null, string | null, string | null, string | null] = [
-				null, null, null, null, null,
-			];
+			// Royale: channel 0 (spectators) plus p1..p8
+			const messages: (string | null)[] = CHANNEL_IDS.map(() => null);
 			const message = data.substr(nlLoc + 1);
-			const channelMessages = extractChannelMessages(message, [0, 1, 2, 3, 4]);
+			const channelMessages = extractChannelMessages(message, CHANNEL_IDS);
 			const roomChannel = this.roomChannels.get(roomid);
 			for (const [curSocketid, curSocket] of room) {
 				const channelid = roomChannel?.get(curSocketid) || 0;

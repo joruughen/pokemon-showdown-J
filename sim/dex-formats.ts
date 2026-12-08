@@ -3,6 +3,8 @@ import { assignMissingFields, toID, BasicEffect } from './dex-data';
 import type { EventMethods } from './dex-conditions';
 import type { SpeciesData } from './dex-species';
 import { Tags } from '../data/tags';
+// Royale: lazily used by Format#playerCount (circular import, only accessed at call time)
+import { Dex } from './dex';
 
 const DEFAULT_MOD = 'gen9';
 const EXISTENCE_TAGS = ['past', 'future', 'lgpe', 'legends', 'unobtainable', 'cap', 'custom', 'nonexistent'];
@@ -438,8 +440,6 @@ export class Format extends BasicEffect implements Readonly<BasicEffect> {
 	readonly rated: boolean | string;
 	/** Game type. */
 	readonly gameType: GameType;
-	/** Number of players, based on game type, for convenience */
-	readonly playerCount: 2 | 4;
 	/** List of rule names. */
 	readonly ruleset: string[];
 	/**
@@ -533,8 +533,27 @@ export class Format extends BasicEffect implements Readonly<BasicEffect> {
 		this.ruleTable = null;
 		this.onBegin = data.onBegin || undefined;
 		this.noLog = !!data.noLog;
-		this.playerCount = (this.gameType === 'multi' || this.gameType === 'freeforall' ? 4 : 2);
 		assignMissingFields(this, data);
+	}
+
+	/**
+	 * Number of players, based on game type, for convenience.
+	 * Royale: free-for-all formats honour the `Player Count = N` rule (2-8, default 4).
+	 */
+	get playerCount(): number {
+		if (this.gameType === 'multi') return 4;
+		if (this.gameType !== 'freeforall') return 2;
+		let ruleTable = this.ruleTable;
+		if (!ruleTable) {
+			if (this.effectType !== 'Format' || !this.exists) return 4;
+			try {
+				ruleTable = Dex.forFormat(this).formats.getRuleTable(this);
+			} catch {
+				return 4;
+			}
+		}
+		const count = Number(ruleTable.valueRules.get('playercount'));
+		return count >= 2 && count <= 8 ? count : 4;
 	}
 }
 

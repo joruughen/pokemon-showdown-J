@@ -16,6 +16,7 @@
 import { Utils, ProcessManager } from '../../lib';
 import type { UserSettings } from '../users';
 import type { GlobalPermission, RoomPermission } from '../user-groups';
+import { numForSlot } from '../room-battle'; // Royale: generic p1..p8 slots
 
 export const crqHandlers: { [k: string]: Chat.CRQHandler } = {
 	userdetails(target, user, trustable) {
@@ -1200,13 +1201,18 @@ export const commands: Chat.ChatCommands = {
 		this.checkCan('joinbattle', null, room);
 
 		const { targetUser, targetUsername: name, rest: slot } = this.splitUser(target, { exactName: true });
-		if (slot !== 'p1' && slot !== 'p2' && slot !== 'p3' && slot !== 'p4') {
-			this.errorReply(this.TL`Player must be set to "p1" or "p2", not "${slot}".`);
+		const battle = room.battle;
+		// Royale: slots p1..p8, up to the battle's number of players
+		const slotNum = numForSlot(slot);
+		if (!slotNum || slotNum > battle.playerCap) {
+			// Royale: keep the upstream translated string for 2 players; more players use an untranslated one
+			this.errorReply(battle.playerCap === 2 ?
+				this.TL`Player must be set to "p1" or "p2", not "${slot}".` :
+				`Player must be set to a slot from "p1" to "p${battle.playerCap}", not "${slot}".`);
 			return this.parse('/help addplayer');
 		}
 
-		const battle = room.battle;
-		const player = battle[slot];
+		const player = battle.getPlayerBySlot(slot);
 
 		if (!player) {
 			throw new Chat.ErrorMessage(`This battle does not support having players in ${slot}`);
@@ -1255,7 +1261,7 @@ export const commands: Chat.ChatCommands = {
 		}
 
 		room.auth.set(targetUser.id, Users.PLAYER_SYMBOL);
-		const success = battle.joinGame(targetUser, slot);
+		const success = battle.joinGame(targetUser, player.slot);
 		if (!success) {
 			room.auth.delete(targetUser.id);
 			return;
@@ -1263,7 +1269,7 @@ export const commands: Chat.ChatCommands = {
 		if (!battle.started) battle.sendInviteForm(connection);
 	},
 	invitebattlehelp: [
-		`/addplayer [username], [p1|p2|p3|p4] - Invites the player to join your current battle.`,
+		`/addplayer [username], [p1|p2|...|p8] - Invites the player to join your current battle (p1 to p8, up to the battle's number of players).`,
 	],
 
 	async acceptbattle(target, room, user, connection) {

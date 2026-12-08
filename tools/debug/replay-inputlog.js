@@ -7,7 +7,8 @@ global.Config = { allowrequestingties: false };
 const { Battle, Dex } = require('../../dist/sim');
 Dex.includeModData();
 
-const sides = new Set(['p1', 'p2', 'p3', 'p4']);
+// Royale: free-for-all battles can have up to 8 players
+const sides = new Set(['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8']);
 const text = fs.readFileSync(0, 'utf8').trim();
 
 let battle = null;

@@ -2118,6 +2118,8 @@ export const Abilities: import('../sim/dex-abilities').AbilityDataTable = {
 			// Imposter copies across in doubles/triples
 			// (also copies across in multibattle and diagonally in free-for-all,
 			// but side.foe already takes care of those)
+			// Royale: with N-player free-for-all, side.foe is the side in the same column of the other half
+			// (the odd player out uses the previous column), so this still copies "diagonally"
 			const target = pokemon.side.foe.active[pokemon.side.foe.active.length - 1 - pokemon.position];
 			if (target) {
 				pokemon.transformInto(target, this.dex.abilities.get('imposter'));

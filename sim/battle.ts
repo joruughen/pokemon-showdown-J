@@ -26,11 +26,12 @@ import { BattleActions } from './battle-actions';
 import { Utils } from '../lib/utils';
 declare const __version: any;
 
-export type ChannelID = 0 | 1 | 2 | 3 | 4;
+// Royale: channels for up to 8 players (0 = spectator)
+export type ChannelID = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
 export type ChannelMessages<T extends ChannelID | -1> = Record<T, string[]>;
 
-const splitRegex = /^\|split\|p([1234])\n(.*)\n(.*)|.+/gm;
+const splitRegex = /^\|split\|p([1-8])\n(.*)\n(.*)|.+/gm; // Royale: p1-p8
 
 /**
  * The most switch requests a single turn can make before the battle is declared a tie.
@@ -48,6 +49,11 @@ export function extractChannelMessages<T extends ChannelID | -1>(message: string
 		2: [],
 		3: [],
 		4: [],
+		// Royale: p5-p8
+		5: [],
+		6: [],
+		7: [],
+		8: [],
 	};
 
 	for (const [lineMatch, playerMatch, secretMessage, sharedMessage] of message.matchAll(splitRegex)) {
@@ -77,6 +83,11 @@ interface BattleOptions {
 	p2?: PlayerOptions; // Player 2 data
 	p3?: PlayerOptions; // Player 3 data
 	p4?: PlayerOptions; // Player 4 data
+	// Royale: free-for-all battles can have up to 8 players
+	p5?: PlayerOptions;
+	p6?: PlayerOptions;
+	p7?: PlayerOptions;
+	p8?: PlayerOptions;
 	debug?: boolean; // show debug mode option
 	forceRandomChance?: boolean; // force Battle#randomChance to always return true or false (used in some tests)
 	deserialized?: boolean;
@@ -126,9 +137,10 @@ export class Battle {
 	 * The number of active pokemon per half-field.
 	 * See header comment in side.ts for details.
 	 */
-	readonly activePerHalf: 1 | 2 | 3;
+	readonly activePerHalf: 1 | 2 | 3 | 4; // Royale: up to 4 in 7-8 player free-for-all
 	readonly field: Field;
-	readonly sides: [Side, Side] | [Side, Side, Side, Side];
+	// Royale: free-for-all battles have 2-8 sides
+	readonly sides: [Side, Side] | [Side, Side, Side, Side] | [Side, Side, ...Side[]];
 	readonly prngSeed: PRNGSeed;
 	dex: ModdedDex;
 	gen: number;
@@ -228,7 +240,9 @@ export class Battle {
 		this.gameType = (format.gameType || 'singles');
 		this.field = new Field(this);
 		this.sides = Array(format.playerCount).fill(null) as any;
+		// Royale: in free-for-all, one column per pair of players: ceil(N / 2) (N = 4 -> 2)
 		this.activePerHalf = this.gameType === 'triples' ? 3 :
+			this.gameType === 'freeforall' ? Math.ceil(format.playerCount / 2) as 1 | 2 | 3 | 4 :
 			(format.playerCount > 2 || this.gameType === 'doubles') ? 2 :
 			1;
 		this.prng = options.prng || new PRNG(options.seed || undefined);
@@ -272,7 +286,8 @@ export class Battle {
 		this.effectOrder = 0;
 		this.quickClawRoll = false;
 		this.speedOrder = [];
-		for (let i = 0; i < this.activePerHalf * 2; i++) {
+		// Royale: one entry per field position (sides * actives per side)
+		for (let i = 0; i < this.fieldPositionCount(); i++) {
 			this.speedOrder.push(i);
 		}
 
@@ -302,6 +317,8 @@ export class Battle {
 		this.inputLog.push(`>start ` + JSON.stringify(inputOptions));
 
 		this.add('gametype', this.gameType);
+		// Royale: announce the number of players in free-for-all (contract §5)
+		if (this.gameType === 'freeforall') this.add('playercount', this.sides.length);
 
 		// timing is early enough to hook into ModifySpecies event
 		for (const rule of this.ruleTable.keys()) {
@@ -318,8 +335,9 @@ export class Battle {
 			}
 		}
 
-		const sides: SideID[] = ['p1', 'p2', 'p3', 'p4'];
-		for (const side of sides) {
+		// Royale: p1..pN
+		for (let i = 0; i < this.sides.length; i++) {
+			const side = `p${i + 1}` as SideID;
 			if (options[side]) {
 				this.setPlayer(side, options[side]);
 			}
@@ -348,6 +366,29 @@ export class Battle {
 
 	get p4() {
 		return this.sides[3];
+	}
+
+	// Royale: free-for-all battles can have up to 8 players
+	get p5() {
+		return this.sides[4];
+	}
+
+	get p6() {
+		return this.sides[5];
+	}
+
+	get p7() {
+		return this.sides[6];
+	}
+
+	get p8() {
+		return this.sides[7];
+	}
+
+	/** Royale: number of field positions: sides * active Pokemon per side. */
+	fieldPositionCount() {
+		// free-for-all: one Pokemon per side; otherwise both halves are full
+		return this.gameType === 'freeforall' ? this.sides.length : this.activePerHalf * 2;
 	}
 
 	toString() {
@@ -1026,7 +1067,8 @@ export class Battle {
 				// Pokemon speeds including ties are resolved before all onSwitchIn handlers and aren't re-sorted in-between
 				// so we subtract a fractional speed from each Pokemon's respective event handlers by using the index of their
 				// unique field position in a pre-sorted-by-speed array
-				handler.speed -= this.speedOrder.indexOf(pokemon.getFieldPositionValue()) / (this.activePerHalf * 2);
+				// Royale: divide by the total number of field positions
+				handler.speed -= this.speedOrder.indexOf(pokemon.getFieldPositionValue()) / this.fieldPositionCount();
 			}
 		}
 		return handler;
@@ -1962,8 +2004,12 @@ export class Battle {
 			this.sides[1].foe = this.sides[0];
 			this.sides[0].foe = this.sides[1];
 			if (this.sides.length > 2) { // ffa
-				this.sides[2]!.foe = this.sides[3]!;
-				this.sides[3]!.foe = this.sides[2]!;
+				// Royale: N-player FFA. `side.foe` is only a legacy fallback in FFA: the side directly
+				// opposite (same column, other half), or the nearest one in the other half for the odd one out.
+				// FFA-aware code should use side.foes() / foeSidesWithConditions() instead.
+				for (const side of this.sides) {
+					side.foe = this.sides[side.n ^ 1] || this.sides[side.n - 1];
+				}
 			}
 		}
 
@@ -2435,16 +2481,29 @@ export class Battle {
 		const sourceLoc = source.getLocOf(source);
 		if (Math.abs(targetLoc) > numSlots) return false;
 		const isSelf = (sourceLoc === targetLoc);
-		const isFoe = (this.gameType === 'freeforall' ? !isSelf : targetLoc > 0);
+		if (this.gameType === 'freeforall') {
+			// Royale: in free-for-all every other player is in reach of single-target moves (contract §5).
+			// The slot must exist (with an odd number of players, one half has an extra column).
+			if (!source.getAtLoc(targetLoc)) return false;
+			switch (targetType) {
+			case 'randomNormal':
+			case 'scripted':
+			case 'normal':
+			case 'adjacentAlly': // moves targeting one ally can instead target foes in Battle Royal
+			case 'adjacentFoe':
+			case 'any':
+				return !isSelf;
+			case 'adjacentAllyOrSelf':
+				return isSelf;
+			}
+			return false;
+		}
+		// Royale: free-for-all is handled above
+		const isFoe = targetLoc > 0;
 		const acrossFromTargetLoc = -(numSlots + 1 - targetLoc);
 		const isAdjacent = (targetLoc > 0 ?
 			Math.abs(acrossFromTargetLoc - sourceLoc) <= 1 :
 			Math.abs(targetLoc - sourceLoc) === 1);
-
-		if (this.gameType === 'freeforall' && targetType === 'adjacentAlly') {
-			// moves targeting one ally can instead target foes in Battle Royal
-			return isAdjacent;
-		}
 
 		switch (targetType) {
 		case 'randomNormal':
@@ -2541,7 +2600,8 @@ export class Battle {
 		}
 		if (this.gameType === 'singles') return pokemon.side.foe.active[0];
 
-		if (this.activePerHalf > 2) {
+		// Royale: free-for-all with 5+ players has 3-4 columns but every foe is in reach
+		if (this.activePerHalf > 2 && this.gameType !== 'freeforall') {
 			if (move.target === 'adjacentFoe' || move.target === 'normal' || move.target === 'randomNormal') {
 				// even if a move can target an ally, auto-resolution will never make it target an ally
 				// i.e. if both your opponents faint before you use Flamethrower, it will fail instead of targeting your ally
@@ -3302,6 +3362,10 @@ export class Battle {
 		let side;
 		let didSomething = true;
 		const slotNum = parseInt(slot[1]) - 1;
+		// Royale: reject slots beyond this format's player count (would silently grow `sides`)
+		if (!(slotNum >= 0 && slotNum < this.sides.length)) {
+			throw new Error(`Invalid player slot ${slot}: this battle has ${this.sides.length} players`);
+		}
 		if (!this.sides[slotNum]) {
 			// create player
 			const team = this.getTeam(options);
@@ -3349,33 +3413,16 @@ export class Battle {
 		this.sentLogPos = this.log.length;
 
 		if (!this.sentEnd && this.ended) {
-			const log = {
+			// Royale: p1..pN (same key order as before for 2 and 4 players)
+			const log: AnyObject = {
 				winner: this.winner,
 				seed: this.prngSeed,
 				turns: this.turn,
-				p1: this.sides[0].name,
-				p2: this.sides[1].name,
-				p3: this.sides[2]?.name,
-				p4: this.sides[3]?.name,
-				p1team: this.sides[0].team,
-				p2team: this.sides[1].team,
-				p3team: this.sides[2]?.team,
-				p4team: this.sides[3]?.team,
-				score: [this.sides[0].pokemonLeft, this.sides[1].pokemonLeft],
-				inputLog: this.inputLog,
 			};
-			if (this.sides[2]) {
-				log.score.push(this.sides[2].pokemonLeft);
-			} else {
-				delete log.p3;
-				delete log.p3team;
-			}
-			if (this.sides[3]) {
-				log.score.push(this.sides[3].pokemonLeft);
-			} else {
-				delete log.p4;
-				delete log.p4team;
-			}
+			for (const side of this.sides) log[side.id] = side.name;
+			for (const side of this.sides) log[`${side.id}team`] = side.team;
+			log.score = this.sides.map(side => side.pokemonLeft);
+			log.inputLog = this.inputLog;
 			this.send('end', JSON.stringify(log));
 			this.sentEnd = true;
 		}

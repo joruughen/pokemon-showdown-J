@@ -78,8 +78,10 @@ export const Scripts: ModdedBattleScriptsData = {
 			this.sides[1].foe = this.sides[0];
 			this.sides[0].foe = this.sides[1];
 			if (this.sides.length > 2) { // ffa
-				this.sides[2]!.foe = this.sides[3]!;
-				this.sides[3]!.foe = this.sides[2]!;
+				// Royale: N-player FFA legacy foe pairing, as in sim/battle.ts start()
+				for (const side of this.sides) {
+					side.foe = this.sides[side.n ^ 1] || this.sides[side.n - 1];
+				}
 			}
 		}
 

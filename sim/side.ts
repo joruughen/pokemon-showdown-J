@@ -10,6 +10,7 @@
  * - Multi-battle: there are 2 half-fields, 2 teams, 4 sides
  *
  * - Free-for-all: there are 2 half-fields, 4 teams, 4 sides
+ *   (Royale: or N = 2-8 teams/sides; side n is in half n % 2, column floor(n / 2))
  *
  * "Half-field" is usually abbreviated to "half".
  *
@@ -124,7 +125,7 @@ export interface DynamaxOptions {
 }
 export interface SideRequestData {
 	name: string;
-	/** Side ID (`p1`, `p2`, `p3`, or `p4`), not the ID of the side's name. */
+	/** Side ID (`p1` to `p4`; Royale: up to `p8` in free-for-all), not the ID of the side's name. */
 	id: SideID;
 	pokemon: PokemonSwitchRequestData[];
 	noCancel?: boolean;
@@ -233,7 +234,7 @@ export class Side {
 
 		this.battle = battle;
 		if (this.battle.format.side) Object.assign(this, this.battle.format.side);
-		this.id = ['p1', 'p2', 'p3', 'p4'][sideNum] as SideID;
+		this.id = `p${sideNum + 1}` as SideID; // Royale: p1..p8
 		this.n = sideNum;
 
 		this.name = name;
@@ -1237,7 +1238,8 @@ export class Side {
 					// We need to special case 'Conversion 2' so it doesn't get
 					// confused with 'Conversion' erroneously sent with the target
 					// '2' (since Conversion targets 'self', targetLoc can't be 2).
-					if (/\s(?:-|\+)?[1-3]$/.test(data) && toID(data) !== 'conversion2') {
+					// Royale: free-for-all with 7-8 players has 4 columns, so targets go up to ±4
+					if (/\s(?:-|\+)?[1-4]$/.test(data) && toID(data) !== 'conversion2') {
 						if (targetLoc !== undefined) return error();
 						targetLoc = parseInt(data.slice(-2));
 						data = data.slice(0, -2).trim();

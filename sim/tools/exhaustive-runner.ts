@@ -9,7 +9,7 @@ import type { ObjectReadWriteStream } from '../../lib/streams';
 import { Dex, toID } from '../dex';
 import { PRNG, type PRNGSeed } from '../prng';
 import { RandomPlayerAI } from './random-player-ai';
-import { type AIOptions, Runner } from './runner';
+import { type AIOptions, Runner, type RunnerOptions } from './runner';
 
 interface Pools {
 	pokemon: Pool;
@@ -80,19 +80,20 @@ export class ExhaustiveRunner {
 		do {
 			this.games++;
 			try {
-				const is4P = dex.formats.get(this.format).gameType === 'multi';
-				// We run these sequentially instead of async so that the team generator
-				// and the AI can coordinate usage properly.
-				await new Runner({
+				// Royale: one team per player (2, 4 in multi/free-for-all, up to 8 in free-for-all)
+				const playerCount = dex.formats.get(this.format).playerCount;
+				const runnerOptions: RunnerOptions = {
 					prng: this.prng,
-					p1options: { team: generator.generate(), createAI },
-					p2options: { team: generator.generate(), createAI },
-					p3options: is4P ? { team: generator.generate(), createAI } : undefined,
-					p4options: is4P ? { team: generator.generate(), createAI } : undefined,
 					format: this.format,
 					dual: this.dual,
 					error: true,
-				}).run();
+				};
+				for (let i = 1; i <= playerCount; i++) {
+					runnerOptions[`p${i}options` as 'p1options'] = { team: generator.generate(), createAI };
+				}
+				// We run these sequentially instead of async so that the team generator
+				// and the AI can coordinate usage properly.
+				await new Runner(runnerOptions).run();
 
 				if (this.log) this.logProgress(pools);
 			} catch (err) {

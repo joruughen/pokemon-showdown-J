@@ -21,9 +21,13 @@ import type { RoomSettings } from './rooms';
 import type { BestOfGame } from './room-battle-bestof';
 import type { GameTimerSettings } from '../sim/dex-formats';
 import type { LadderRating } from './ladders';
+import type { ChannelID } from '../sim/battle';
 
-type ChannelIndex = 0 | 1 | 2 | 3 | 4;
-export type PlayerIndex = 1 | 2 | 3 | 4;
+// Royale: battles can have up to 8 players (p1..p8). Slots, channels and player numbers are generic.
+type ChannelIndex = ChannelID;
+export type PlayerIndex = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+/** Royale: the most players a battle can have (free-for-all `Player Count` goes up to this). */
+export const MAX_BATTLE_PLAYERS = 8;
 export type ChallengeType = 'rated' | 'unrated' | 'challenge' | 'tour';
 
 interface BattleRequestTracker {
@@ -55,6 +59,20 @@ const DISCONNECTION_BANK_TIME = 300;
 // time after a player disabling the timer before they can re-enable it
 const TIMER_COOLDOWN = 20 * SECONDS;
 const LOCKDOWN_PERIOD = 30 * 60 * 1000; // 30 minutes
+
+/** Royale: the slot id (`p1`..`p8`) of a 1-based player number. */
+export function slotForNum(num: number): SideID {
+	if (!Number.isInteger(num) || num < 1 || num > MAX_BATTLE_PLAYERS) {
+		throw new RangeError(`Invalid player number ${num}: must be between 1 and ${MAX_BATTLE_PLAYERS}`);
+	}
+	return `p${num}` as SideID;
+}
+
+/** Royale: the 1-based player number of a slot id (`p1`..`p8`), or 0 if `slot` isn't a valid slot. */
+export function numForSlot(slot: string): number {
+	const match = /^p([1-8])$/.exec(slot);
+	return match ? parseInt(match[1]) : 0;
+}
 
 export class RoomBattlePlayer extends RoomGamePlayer<RoomBattle> {
 	readonly slot: SideID;
@@ -119,7 +137,7 @@ export class RoomBattlePlayer extends RoomGamePlayer<RoomBattle> {
 		super(user, game, num);
 		if (typeof user === 'string') user = null;
 
-		this.slot = `p${num}` as SideID;
+		this.slot = slotForNum(num); // Royale: generic p1..p8
 		this.channelIndex = (game.gameType === 'multi' && num > 2 ? num - 2 : num) as ChannelIndex;
 
 		this.request = { rqid: 0, request: '', isWait: 'cantUndo', choice: '' };
@@ -531,6 +549,11 @@ export class RoomBattle extends RoomGame<RoomBattlePlayer> {
 	p2: RoomBattlePlayer = null!;
 	p3: RoomBattlePlayer = null!;
 	p4: RoomBattlePlayer = null!;
+	// Royale: slots p5..p8 (free-for-all with up to 8 players)
+	p5: RoomBattlePlayer = null!;
+	p6: RoomBattlePlayer = null!;
+	p7: RoomBattlePlayer = null!;
+	p8: RoomBattlePlayer = null!;
 	inviteOnlySetter: ID | null = null;
 	logData: AnyObject | null = null;
 	endType: 'forfeit' | 'forced' | 'normal' = 'normal';
@@ -902,10 +925,8 @@ export class RoomBattle extends RoomGame<RoomBattlePlayer> {
 		void this.logBattle(score, ...ratings);
 		Chat.runHandlers('onBattleRanked', this, winnerid, ratings, [p1, p2].map(toID));
 	}
-	async logBattle(
-		p1score: number, p1rating: LadderRating | null = null, p2rating: LadderRating | null = null,
-		p3rating: LadderRating | null = null, p4rating: LadderRating | null = null
-	) {
+	// Royale: one rating per player (2 to 8 players; unrated battles pass none)
+	async logBattle(p1score: number, ...ratings: (LadderRating | null)[]) {
 		if (Dex.formats.get(this.format, true).noLog) return;
 		const logData = this.logData;
 		if (!logData) return;
@@ -913,7 +934,7 @@ export class RoomBattle extends RoomGame<RoomBattlePlayer> {
 		logData.log = this.room.getLog(-1).split('\n'); // replay log (exact damage)
 
 		// clean up
-		for (const rating of [p1rating, p2rating, p3rating, p4rating]) {
+		for (const rating of ratings) {
 			if (rating) {
 				delete rating.formatid;
 				delete rating.username;
@@ -922,15 +943,12 @@ export class RoomBattle extends RoomGame<RoomBattlePlayer> {
 			}
 		}
 
-		logData.p1rating = p1rating;
-		logData.p2rating = p2rating;
-		if (this.playerCap > 2) {
-			logData.p3rating = p3rating;
-			logData.p4rating = p4rating;
+		for (let num = 1; num <= Math.max(2, this.playerCap); num++) {
+			logData[`p${num}rating`] = ratings[num - 1] || null;
 		}
 		if (this.replaySaved) logData.replaySaved = this.replaySaved;
 		logData.endType = this.endType;
-		if (!p1rating) logData.ladderError = true;
+		if (!ratings[0]) logData.ladderError = true;
 		const date = new Date();
 		logData.timestamp = `${date}`;
 		logData.roomid = this.room.roomid;
@@ -1158,6 +1176,13 @@ export class RoomBattle extends RoomGame<RoomBattlePlayer> {
 		return new RoomBattlePlayer(user, this, num);
 	}
 
+	/** Royale: the player in a slot (`p1`..`p8`), or null if the slot is invalid or doesn't exist in this battle. */
+	getPlayerBySlot(slot: string): RoomBattlePlayer | null {
+		const num = numForSlot(slot);
+		if (!num) return null;
+		return this.players.find(player => player.num === num) || null;
+	}
+
 	override setPlayerUser(player: RoomBattlePlayer, user: User | null, playerOpts?: { team?: string }) {
 		if (user === null && this.room.auth.get(player.id) === Users.PLAYER_SYMBOL) {
 			this.room.auth.set(player.id, '+');
@@ -1195,7 +1220,7 @@ export class RoomBattle extends RoomGame<RoomBattlePlayer> {
 		if (this.gameType === 'multi') {
 			this.room.title = `Team ${this.p1.name} vs. Team ${this.p2.name}`;
 		} else if (this.gameType === 'freeforall') {
-			// p1 vs. p2 vs. p3 vs. p4 is too long of a title
+			// p1 vs. p2 vs. p3 vs. ... is too long of a title
 			this.room.title = `${this.p1.name} and friends`;
 		} else {
 			this.room.title = `${this.p1.name} vs. ${this.p2.name}`;
@@ -1229,7 +1254,7 @@ export class RoomBattle extends RoomGame<RoomBattlePlayer> {
 			Rooms.global.onCreateBattleRoom(users as User[], this.room, { rated: this.rated });
 			this.started = true;
 		} else if (delayStart === 'multi') {
-			this.room.add(`|uhtml|invites|<div class="broadcast broadcast-blue"><strong>This is a 4-player challenge battle</strong><br />The players will need to add more players before the battle can start.</div>`);
+			this.room.add(`|uhtml|invites|<div class="broadcast broadcast-blue"><strong>This is a ${this.playerCap}-player challenge battle</strong><br />The players will need to add more players before the battle can start.</div>`);
 		}
 	}
 
@@ -1273,10 +1298,8 @@ export class RoomBattle extends RoomGame<RoomBattlePlayer> {
 		}
 		this.playerTable = {};
 		this.players = [];
-		this.p1 = null!;
-		this.p2 = null!;
-		this.p3 = null!;
-		this.p4 = null!;
+		// Royale: p1..p8
+		for (let num = 1; num <= MAX_BATTLE_PLAYERS; num++) this[slotForNum(num)] = null!;
 
 		void this.stream.destroy();
 		if (this.active) {

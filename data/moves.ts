@@ -3048,9 +3048,15 @@ export const Moves: import('../sim/dex-moves').MoveDataTable = {
 			let success = false;
 			if (this.gameType === 'freeforall') {
 				// the list of all sides in clockwise order
-				const sides = [this.sides[0], this.sides[3]!, this.sides[1], this.sides[2]!];
-				const temp: { [k: number]: typeof source.side.sideConditions } = { 0: {}, 1: {}, 2: {}, 3: {} };
+				// Royale: generalised to N sides. Half 0 (p1, p3, p5, p7) faces half 1, which is mirrored:
+				// p1 -> other half by descending column -> back along half 0 by descending column
+				// (4 players: p1, p4, p2, p3, as before)
+				const half0 = this.sides.filter(side => side.n % 2 === 0);
+				const half1 = this.sides.filter(side => side.n % 2 === 1);
+				const sides = [half0[0], ...half1.reverse(), ...half0.slice(1).reverse()];
+				const temp: { [k: number]: typeof source.side.sideConditions } = {};
 				for (const side of sides) {
+					temp[side.n] = {};
 					for (const id in side.sideConditions) {
 						if (!sideConditions.includes(id)) continue;
 						temp[side.n][id] = side.sideConditions[id];
@@ -3058,9 +3064,9 @@ export const Moves: import('../sim/dex-moves').MoveDataTable = {
 						success = true;
 					}
 				}
-				for (let i = 0; i < 4; i++) {
+				for (let i = 0; i < sides.length; i++) {
 					const sourceSideConditions = temp[sides[i].n];
-					const targetSide = sides[(i + 1) % 4]; // the next side in rotation
+					const targetSide = sides[(i + 1) % sides.length]; // the next side in rotation
 					for (const id in sourceSideConditions) {
 						targetSide.sideConditions[id] = sourceSideConditions[id];
 						targetSide.sideConditions[id].target = targetSide;
@@ -7519,11 +7525,14 @@ export const Moves: import('../sim/dex-moves').MoveDataTable = {
 				let success = false;
 				const removeAll = ['spikes', 'toxicspikes', 'stealthrock', 'stickyweb', 'gmaxsteelsurge'];
 				const removeTarget = ['reflect', 'lightscreen', 'auroraveil', 'safeguard', 'mist', ...removeAll];
-				for (const targetCondition of removeTarget) {
-					if (source.side.foe.removeSideCondition(targetCondition)) {
-						if (!removeAll.includes(targetCondition)) continue;
-						this.add('-sideend', source.side.foe, this.dex.conditions.get(targetCondition).name, '[from] move: G-Max Wind Rage', `[of] ${source}`);
-						success = true;
+				// Royale: in free-for-all, clear every foe side (like the other G-Max side moves), not just side.foe
+				for (const foeSide of source.side.foeSidesWithConditions()) {
+					for (const targetCondition of removeTarget) {
+						if (foeSide.removeSideCondition(targetCondition)) {
+							if (!removeAll.includes(targetCondition)) continue;
+							this.add('-sideend', foeSide, this.dex.conditions.get(targetCondition).name, '[from] move: G-Max Wind Rage', `[of] ${source}`);
+							success = true;
+						}
 					}
 				}
 				for (const sideCondition of removeAll) {
@@ -17956,7 +17965,10 @@ export const Moves: import('../sim/dex-moves').MoveDataTable = {
 			onSwitchIn(pokemon) {
 				if (!pokemon.isGrounded() || pokemon.hasItem('heavydutyboots')) return;
 				this.add('-activate', pokemon, 'move: Sticky Web');
-				this.boost({ spe: -1 }, pokemon, pokemon.side.foe.active[0], this.dex.getActiveMove('stickyweb'));
+				// Royale: in free-for-all, the source is the active Pokemon of the side that set the web
+				const source = this.gameType === 'freeforall' ?
+					this.getAtSlot(this.effectState.sourceSlot) : pokemon.side.foe.active[0];
+				this.boost({ spe: -1 }, pokemon, source, this.dex.getActiveMove('stickyweb'));
 			},
 		},
 		target: "foeSide",
@@ -19781,10 +19793,11 @@ export const Moves: import('../sim/dex-moves').MoveDataTable = {
 					pokemon.side.removeSideCondition('toxicspikes');
 				} else if (pokemon.hasType('Steel') || pokemon.hasItem('heavydutyboots')) {
 					// do nothing
-				} else if (this.effectState.layers >= 2) {
-					pokemon.trySetStatus('tox', pokemon.side.foe.active[0]);
 				} else {
-					pokemon.trySetStatus('psn', pokemon.side.foe.active[0]);
+					// Royale: in free-for-all, the source is the active Pokemon of the side that set the spikes
+					const source = this.gameType === 'freeforall' ?
+						this.getAtSlot(this.effectState.sourceSlot) : pokemon.side.foe.active[0];
+					pokemon.trySetStatus(this.effectState.layers >= 2 ? 'tox' : 'psn', source);
 				}
 			},
 		},
@@ -20227,6 +20240,13 @@ export const Moves: import('../sim/dex-moves').MoveDataTable = {
 			volatileStatus: 'uproar',
 		},
 		onTryHit(target) {
+			// Royale: in free-for-all, wake up every active Pokemon (side.foe is only one of the foes)
+			if (this.gameType === 'freeforall') {
+				for (const active of this.getAllActive()) {
+					if (active.status === 'slp') active.cureStatus();
+				}
+				return;
+			}
 			const activeTeam = target.side.activeTeam();
 			const foeActiveTeam = target.side.foe.activeTeam();
 			for (const [i, allyActive] of activeTeam.entries()) {

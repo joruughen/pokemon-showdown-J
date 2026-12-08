@@ -1929,6 +1929,11 @@ export class GameRoom extends BasicRoom {
 	p2: User | null;
 	p3: User | null;
 	p4: User | null;
+	// Royale: p5..p8 (free-for-all with up to 8 players)
+	p5: User | null;
+	p6: User | null;
+	p7: User | null;
+	p8: User | null;
 	/**
 	 * The lower player's rating, for searching purposes.
 	 * 0 for unrated battles. 1 for unknown ratings.
@@ -1958,6 +1963,10 @@ export class GameRoom extends BasicRoom {
 		this.p2 = options.players?.[1]?.user || null;
 		this.p3 = options.players?.[2]?.user || null;
 		this.p4 = options.players?.[3]?.user || null;
+		this.p5 = options.players?.[4]?.user || null; // Royale
+		this.p6 = options.players?.[5]?.user || null;
+		this.p7 = options.players?.[6]?.user || null;
+		this.p8 = options.players?.[7]?.user || null;
 
 		this.rated = options.rated === true ? 1 : options.rated || 0;
 
@@ -1971,10 +1980,10 @@ export class GameRoom extends BasicRoom {
 	}
 	/**
 	 * - logNum = 0          : spectator log (no exact HP)
-	 * - logNum = 1, 2, 3, 4 : player log (exact HP for that player)
+	 * - logNum = 1 to 8     : player log (exact HP for that player) // Royale: up to 8 players
 	 * - logNum = -1         : debug log (exact HP for all players)
 	 */
-	getLog(channel: -1 | 0 | 1 | 2 | 3 | 4 = 0) {
+	getLog(channel: -1 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 = 0) {
 		return this.log.getScrollback(channel);
 	}
 	getLogForUser(user: User) {
@@ -2262,7 +2271,7 @@ export const Rooms = {
 		if (format.gameType === 'multi') {
 			roomTitle = `Team ${p1name} vs. Team ${p2name}`;
 		} else if (format.gameType === 'freeforall') {
-			// p1 vs. p2 vs. p3 vs. p4 is too long of a title
+			// p1 vs. p2 vs. p3 vs. ... is too long of a title
 			roomTitle = `${p1name} and friends`;
 		} else if (isBestOf && !options.isBestOfSubBattle) {
 			roomTitle = `${p1name} vs. ${p2name}`;
