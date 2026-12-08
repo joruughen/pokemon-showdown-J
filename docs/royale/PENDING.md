@@ -2,10 +2,11 @@
 
 ## ▶ Para continuar
 - **Estado (2026-12-09):**
-  - Fase 1 (servidor) con commit `132049983` en `origin/royale`.
-  - **Sin commit:** el reto abre 8 puestos y quien reta empieza cuando quiera con 2 o más (`RoomBattle#royaleStartNow`); se quitó la sala de espera del chat (decisión del 2026-12-09, PLAN §1). Ruleset con `Player Count = 8`.
-  - **Sin commit (cuarta ronda, PLAN §1):** líder de la sala de espera con «⚙ Reglas» y `/royale setrules`, relevo al azar si sale; «Configurar Random Royale» en el formulario de reto; globos del panel que ya no se cortan; entrenadores sin tarjeta ni barra de color. La sala de espera muestra a todos las reglas actuales (`describeRules` del plugin); «⚙ Reglas» y «Configurar Random Royale» abren siempre un panel nuevo (cierran el que hubiera abierto). Probado en vivo con Firefox headless y bots (`scratchpad/bots/bots.js`, `scratchpad/live/leader.js` y `cfgbtn.js`).
-  - **Fase 2 (cliente) hecha, sin commit**, en `~/Projects/pokemon-showdown-clien-Jt` (rama `royale`):
+  - **Todo con commit y push (2026-12-09):** servidor `aa0cd59c8` y cliente `a2f97688`, rama `royale` en `origin` de los dos repos. La prueba en vivo la dio por buena el usuario. `royale-dev/` del cliente sigue fuera de git.
+  - Fase 1 (servidor): commit `132049983`.
+  - Reto: el reto abre 8 puestos y quien reta empieza cuando quiera con 2 o más (`RoomBattle#royaleStartNow`); se quitó la sala de espera del chat (decisión del 2026-12-09, PLAN §1). Ruleset con `Player Count = 8`.
+  - Cuarta ronda (PLAN §1): líder de la sala de espera con «⚙ Reglas» y `/royale setrules`, relevo al azar si sale; «Configurar Random Royale» en el formulario de reto; globos del panel que ya no se cortan; entrenadores sin tarjeta, barra de color ni resaltado (solo brilla el Pokémon señalado). La sala de espera muestra a todos las reglas actuales (`describeRules` del plugin); «⚙ Reglas» y «Configurar Random Royale» abren siempre un panel nuevo (cierran el que hubiera abierto). Probado en vivo con Firefox headless y bots (`scratchpad/bots/bots.js`, `scratchpad/live/leader.js` y `cfgbtn.js`).
+  - **Fase 2 (cliente) hecha**, en `~/Projects/pokemon-showdown-clien-Jt` (rama `royale`):
     - escena de 2 filas para hasta 8 jugadores, colores por jugador y etiquetas;
     - selector de cualquier objetivo;
     - panel `src/panel-royale.tsx` (ruta `royale-create`);
@@ -13,9 +14,9 @@
     - Dynamax a 1,3× en FFA.
 
     `npm test` del cliente pasa. Herramientas de desarrollo en `royale-dev/` (ignorado por git): `serve.js`, `shot.sh`, `viewer.html` y `panel.html`.
-- **Siguiente paso:** prueba en vivo (el usuario autorizó usar su pantalla; se hace con Firefox headless + WebDriver BiDi, scripts en el scratchpad). Luego, commit y push de los dos repos (el usuario lo pidió **después** de la prueba).
+- **Siguiente paso:** lo que pida el usuario de la lista de pendientes técnicos, o el despliegue (fase 3). Para probar en local: servidor, cliente y bots como se explica abajo, y en `config/config.js` poner `noguestsecurity` y `nothrottle` a `true` solo mientras dure la prueba (ahora están en `false`).
   - Cómo levantar el cliente: servirlo **desde su raíz web**, `python3 -m http.server 8091 --directory play.pokemonshowdown.com`, y abrir `http://127.0.0.1:8091/testclient-new.html?~~localhost:8000`. Abierto como `file://` o desde otra carpeta, el worker de conexión (`/js/...`) no carga.
-  - Nombres en local: `exports.noguestsecurity = true` en `config/config.js` (local, fuera de git; **volver a `false` al acabar la prueba**). El cliente, con servidor `localhost`/`127.0.0.1`, manda `/trn nombre` sin pasar por el servidor de cuentas (`client-main.ts`, `changeName`).
+  - Nombres en local: `exports.noguestsecurity = true` en `config/config.js` (local, fuera de git; ahora en `false`: activarlo solo para probar). El cliente, con servidor `localhost`/`127.0.0.1`, manda `/trn nombre` sin pasar por el servidor de cuentas (`client-main.ts`, `changeName`).
   - Para el despliegue: decidir cómo eligen nombre los jugadores (servidor de login de PS o `noguestsecurity`).
 - **No probado en vivo:**
   - el envío real de comandos desde el panel y la ventana emergente junto al elemento correcto;
@@ -41,3 +42,4 @@
 - 2026-12-08/09: Alcance cercano desactivado por decisión del usuario. VS Code se cerró por falta de CPU; agentes reanudados de uno en uno. Fase 1 integrada: reglas inlined en `data/rulesets.ts`, borrado un `dist/` viejo que pisaba las reglas, texto traducible restaurado.
 - 2026-12-09: fase 2 (cliente) con 2 agentes Sonnet, de uno en uno: escena y protocolo; panel, velocidad y Dynamax. Verificado con capturas en Firefox headless.
 - 2026-12-09: prueba en vivo. Login local con `/trn`. El usuario pidió entrar por reto con 8 puestos y empezar antes con 2 o más; hecho sin agentes, con la sala de espera del chat quitada. Verificado con 3 jugadores en Firefox headless. Distribución nueva para la escena ancha: controles a la izquierda y registro a la derecha, cada uno con su desplazamiento (`panel-battle.tsx`, `.rr-controls-pane`). Bots de prueba en el scratchpad (`bots/bots.js`). El límite de 12 batallas cada 3 minutos por IP afecta a las pruebas locales (todo sale de 127.0.0.1). Activado `nothrottle` en `config/config.js` (local; **volver a `false` al acabar**, igual que `noguestsecurity`). Añadidos velocidad ×1.5 y la regla visual `Royale Trainers` (opción «Entrenadores» del panel, desactivada por defecto): columnas de 380 px; cada jugador se dibuja como en el FFA clásico (nombre, entrenador y 3×2 Pokéballs) en lugar de la placa, sin repetir el nombre bajo el Pokémon, y la escena pasa a 520 px de alto (`BattleScene#wideRow`). El fondo de la escena ancha estira solo la parte central (640×360) que se ve en una batalla normal, no la imagen entera (`updateFrame`).
+- 2026-12-09: cuarta ronda (líder, «⚙ Reglas», config desde el reto, entrenadores sin resaltado). Prueba en vivo aprobada; `noguestsecurity` y `nothrottle` vueltos a `false`; commit y push de los dos repos (servidor `aa0cd59c8`, cliente `a2f97688`).
