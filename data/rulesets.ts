@@ -133,6 +133,14 @@ const RoyaleRulesets: import("../sim/dex-formats").FormatDataTable = {
 		name: 'Royale Unique Species',
 		desc: "Royale: no species appears more than once in the whole battle (across all players).",
 	},
+	royaletrainers: {
+		effectType: 'Rule',
+		name: 'Royale Trainers',
+		desc: "Royale: display only. The client shows each player's trainer next to their Pokémon (the scene gets wider).",
+		onBegin() {
+			this.add('rule', 'Royale Trainers: Se muestran los entrenadores de cada jugador');
+		},
+	},
 	royaleharassmod: {
 		effectType: 'Rule',
 		name: 'Royale Harass Mod',

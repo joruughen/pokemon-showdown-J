@@ -1,10 +1,10 @@
 /**
- * Random Royale lobby.
+ * Random Royale.
  *
- * Royale: lobby plugin for `[Gen 9] Random Royale` (`gen9randomroyale`), a free-for-all random
- * format with 2 to 8 players. A chat room can hold one lobby. Players join the lobby, the host
- * picks the rules (a shareable `gen9randomroyale@@@...` code), and `/royale start` creates the
- * battle with `Player Count` set to the number of players in the lobby.
+ * Royale: chat commands for `[Gen 9] Random Royale` (`gen9randomroyale`), a free-for-all random
+ * format with 2 to 8 players. A battle starts as a challenge (`/challenge user, gen9randomroyale@@@...`)
+ * with 8 slots; the challenger invites the others and `/royale start` starts it early with the players
+ * who joined (`RoomBattle#royaleStartNow`, which sets `Player Count`).
  *
  * Commands (the API used by the client panel): see docs/royale/CONTRACT.md, section 6.
  * User-facing text is in Spanish.
@@ -20,15 +20,13 @@ export const MAX_PLAYERS = MAX_BATTLE_PLAYERS;
 export const MAX_PRESETS = 20;
 export const MAX_PRESET_NAME_LENGTH = 30;
 export const MAX_CODE_LENGTH = 2000;
-/** A lobby with no activity for this long is closed. */
-export const LOBBY_IDLE_MS = 30 * 60 * 1000;
 export const PRESETS_PATH = 'config/chat-plugins/royale-presets.json';
 
-/** Ids of the rules the Royale format defines (plus `Player Count`, which the lobby manages). */
+/** Ids of the rules the Royale format defines (plus `Player Count`, set when the battle starts). */
 const ROYALE_RULE_IDS = new Set([
 	'playercount', 'royaleeras', 'royaleeraweights', 'royalegimmicks', 'royaleminmega', 'royaleminz',
 	'royalemindynamax', 'royalemintera', 'royaleeratraits', 'royaleuniquespecies', 'royaleharassmod',
-	'royalerevengemod', 'royalebountymod', 'royalecloserangemod', 'royalestorm',
+	'royalerevengemod', 'royalebountymod', 'royalecloserangemod', 'royalestorm', 'royaletrainers',
 ]);
 
 const GIMMICK_NAMES: { [id: string]: string } = {
@@ -45,6 +43,7 @@ const SWITCH_RULE_LABELS: [id: string, label: string][] = [
 	['royalerevengemod', 'Venganza (+25 % de daño contra quien te dañó)'],
 	['royalebountymod', 'Remate (curas 1/4 de tu vida al debilitar a un rival)'],
 	['royalecloserangemod', 'Alcance cercano (los ataques de área solo golpean columnas contiguas)'],
+	['royaletrainers', 'Entrenadores (se ven los entrenadores de cada jugador; solo visual)'],
 ];
 
 /*********************************************************
@@ -54,12 +53,12 @@ const SWITCH_RULE_LABELS: [id: string, label: string][] = [
 export interface ParsedRules {
 	/** Validated, normalized code. `gen9randomroyale` when there are no custom rules. */
 	code: string;
-	/** `Player Count` entries are dropped (the lobby sets it when the battle starts); this is the value that was dropped. */
+	/** `Player Count` entries are dropped (it is set when the battle starts); this is the value that was dropped. */
 	ignoredPlayerCount: number | null;
 }
 
 /**
- * Parses what a user typed after `/royale new`, `/royale rules` or `/royale save`.
+ * Parses what a user typed after `/royale rules` or `/royale save`.
  * Accepts either a full code (`gen9randomroyale@@@rule, rule`) or bare rules (`rule, rule`).
  * Throws `Chat.ErrorMessage` (in Spanish) if the rules are not valid.
  */
@@ -113,33 +112,13 @@ function customRules(code: string): string[] {
 	return rulesPart.split(',').map(rule => rule.trim()).filter(Boolean);
 }
 
-/** The number of players the format has when no `Player Count` rule is given. */
-function defaultPlayerCount(): number {
-	const ruleTable = Dex.formats.getRuleTable(Dex.formats.get(ROYALE_FORMAT));
-	return parseInt(ruleTable.valueRules.get('playercount') || '') || 4;
-}
-
-/**
- * The format string the battle is created with: the lobby's rules with `Player Count`
- * set to `playerCount` (replacing any `Player Count` entry the rules had).
- */
-export function buildBattleCode(code: string, playerCount: number): string {
-	if (!Number.isInteger(playerCount) || playerCount < MIN_PLAYERS || playerCount > MAX_PLAYERS) {
-		throw new RangeError(`Invalid player count ${playerCount}`);
-	}
-	const rules = customRules(code).filter(rule => toID(Utils.splitFirst(rule, '=')[0]) !== 'playercount');
-	// `!!Player Count = N` is rejected as redundant when N is already the format's default
-	if (playerCount !== defaultPlayerCount()) rules.push(`!!Player Count = ${playerCount}`);
-	return Dex.formats.validate(rules.length ? `${ROYALE_FORMAT}@@@${rules.join(',')}` : ROYALE_FORMAT);
-}
-
 /** The rules of a (validated) code as a list of readable Spanish lines. */
 export function describeRules(code: string): string[] {
 	const ruleTable = Dex.formats.getRuleTable(Dex.formats.get(code, true));
 	const value = (id: string) => ruleTable.valueRules.get(id);
 	const lines: string[] = [];
 
-	lines.push(`Jugadores: de ${MIN_PLAYERS} a ${MAX_PLAYERS} (se fija al empezar según los jugadores del lobby)`);
+	lines.push(`Jugadores: hasta ${MAX_PLAYERS}; quien dirige la sala puede empezar con ${MIN_PLAYERS} o más`);
 	lines.push(`Eras: ${(value('royaleeras') || '5/6/7/8/9').split('/').join(', ')}`);
 	lines.push(`Reparto de eras: ${value('royaleeraweights') === 'species' ?
 		'proporcional al número de sets de cada era' : 'igual para todas las eras'}`);
@@ -268,369 +247,55 @@ export class RoyalePresetStore {
 export const presetStore = new RoyalePresetStore();
 
 /*********************************************************
- * Lobby
- *********************************************************/
-
-/** One lobby per chat room. */
-export const lobbies = new Map<RoomID, RoyaleLobby>();
-
-export class RoyaleLobby {
-	roomid: RoomID;
-	host: ID;
-	/** userid -> last known name, in the order players joined. Always includes the host. */
-	readonly players = new Map<ID, string>();
-	code: string;
-	readonly createdAt = Date.now();
-	lastActivity = Date.now();
-	idleTimer: NodeJS.Timeout | null = null;
-	closed = false;
-	starting = false;
-	constructor(room: Room, host: User, code: string) {
-		this.roomid = room.roomid;
-		this.host = host.id;
-		this.code = code;
-		this.players.set(host.id, host.name);
-		this.touch();
-	}
-
-	/** Marks the lobby as active and restarts the idle countdown. */
-	touch() {
-		this.lastActivity = Date.now();
-		if (this.idleTimer) clearTimeout(this.idleTimer);
-		this.idleTimer = setTimeout(() => this.expire(), LOBBY_IDLE_MS);
-	}
-	expire() {
-		this.close(`El lobby de Random Royale se cerró por inactividad (${LOBBY_IDLE_MS / 60000} minutos sin actividad).`);
-	}
-	close(message?: string) {
-		if (this.closed) return;
-		this.closed = true;
-		if (this.idleTimer) clearTimeout(this.idleTimer);
-		this.idleTimer = null;
-		if (lobbies.get(this.roomid) === this) lobbies.delete(this.roomid);
-		if (message) this.announce(message);
-		this.refreshPages();
-	}
-
-	/** Current name of a player (they may have changed capitalization). */
-	nameOf(id: ID) {
-		return Users.getExact(id)?.name || this.players.get(id) || id;
-	}
-	get hostName() {
-		return this.nameOf(this.host);
-	}
-	has(user: User | ID) {
-		return this.players.has(typeof user === 'string' ? user : user.id);
-	}
-
-	announce(text: string) {
-		this.announceHTML(Utils.escapeHTML(text));
-	}
-	announceHTML(html: string) {
-		Rooms.get(this.roomid)?.add(`|html|<div class="infobox">${html}</div>`).update();
-	}
-	refreshPages() {
-		Chat.refreshPageFor(`royale-${this.roomid}`, this.roomid);
-	}
-
-	private assertOpen() {
-		if (this.closed) throw new Chat.ErrorMessage(`Este lobby ya está cerrado.`);
-		if (this.starting) throw new Chat.ErrorMessage(`La batalla se está creando.`);
-	}
-	private assertHost(user: User) {
-		this.assertOpen();
-		if (user.id !== this.host) {
-			throw new Chat.ErrorMessage(`Solo el anfitrión (${this.hostName}) puede hacer eso.`);
-		}
-	}
-
-	join(user: User) {
-		this.assertOpen();
-		if (this.has(user)) throw new Chat.ErrorMessage(`Ya estás en el lobby.`);
-		if (this.players.size >= MAX_PLAYERS) {
-			throw new Chat.ErrorMessage(`El lobby está lleno (${MAX_PLAYERS}/${MAX_PLAYERS}).`);
-		}
-		this.players.set(user.id, user.name);
-		this.touch();
-		this.announce(`${user.name} se unió al lobby (${this.players.size}/${MAX_PLAYERS}).`);
-		this.refreshPages();
-	}
-
-	leave(user: User) {
-		this.assertOpen();
-		if (!this.has(user)) throw new Chat.ErrorMessage(`No estás en el lobby.`);
-		this.removePlayer(user.id, 'salió del lobby');
-	}
-
-	kick(by: User, target: string) {
-		this.assertHost(by);
-		const targetId = toID(target);
-		if (!targetId) throw new Chat.ErrorMessage(`Uso: /royale kick [usuario]`);
-		if (!this.players.has(targetId)) throw new Chat.ErrorMessage(`${target.trim()} no está en el lobby.`);
-		if (targetId === this.host) {
-			throw new Chat.ErrorMessage(`No puedes expulsarte a ti mismo. Usa /royale leave para salir.`);
-		}
-		this.removePlayer(targetId, `fue expulsado del lobby por ${by.name}`);
-	}
-
-	setRules(by: User, input: string) {
-		this.assertHost(by);
-		const parsed = parseRules(input);
-		this.code = parsed.code;
-		this.touch();
-		this.announce(`${by.name} cambió las reglas del lobby.`);
-		this.refreshPages();
-		return parsed;
-	}
-
-	/**
-	 * Removes a player. If it was the host, the host passes to the player who has been in the lobby the
-	 * longest; if nobody is left, the lobby closes.
-	 */
-	removePlayer(id: ID, what: string) {
-		const name = this.nameOf(id);
-		if (!this.players.delete(id)) return;
-		if (!this.players.size) {
-			this.close(`${name} ${what}. El lobby se cerró porque no quedan jugadores.`);
-			return;
-		}
-		if (id === this.host) {
-			this.host = this.players.keys().next().value!;
-			this.announce(`${name} ${what}. ${this.hostName} es ahora el anfitrión.`);
-		} else {
-			this.announce(`${name} ${what}.`);
-		}
-		this.touch();
-		this.refreshPages();
-	}
-
-	/** Players that went offline (or changed name) since they joined. */
-	offlinePlayers(): ID[] {
-		return [...this.players.keys()].filter(id => !Users.getExact(id)?.connected);
-	}
-
-	/**
-	 * Creates the battle. Only the host, with 2 to 8 connected players. The lobby closes when the battle
-	 * is created; if something fails the lobby stays open.
-	 */
-	start(by: User) {
-		this.assertHost(by);
-		for (const id of this.offlinePlayers()) {
-			this.removePlayer(id, 'ya no está conectado y salió del lobby');
-		}
-		if (this.closed) throw new Chat.ErrorMessage(`Este lobby ya está cerrado.`);
-		if (this.players.size < MIN_PLAYERS) {
-			throw new Chat.ErrorMessage(`Se necesitan al menos ${MIN_PLAYERS} jugadores conectados para empezar (ahora hay ${this.players.size}).`);
-		}
-
-		const users = [...this.players.keys()].map(id => Users.getExact(id)!);
-		const format = buildBattleCode(this.code, users.length);
-		this.starting = true;
-		let battleRoom;
-		try {
-			battleRoom = Rooms.createBattle({ format, players: users.map(user => ({ user })), rated: false });
-		} catch (err: any) {
-			this.starting = false;
-			throw new Chat.ErrorMessage(`No se pudo crear la batalla: ${err.message}`);
-		}
-		if (!battleRoom) {
-			// lockdown: createBattle already told the players
-			this.starting = false;
-			throw new Chat.ErrorMessage(`No se pudo crear la batalla ahora mismo (el servidor se está reiniciando).`);
-		}
-		this.close();
-		this.announceHTML(
-			Utils.html`${by.name} inició la batalla de Random Royale con ${users.length} jugadores: ${users.map(u => u.name).join(', ')}. ` +
-			`<a href="/${battleRoom.roomid}" class="ilink"><strong>Entrar a la batalla</strong></a>`
-		);
-		return battleRoom;
-	}
-
-	/** Plain summary, for `/royale` with no arguments. */
-	summaryHTML() {
-		const names = [...this.players.keys()].map(id => (
-			Utils.html`${this.nameOf(id)}${id === this.host ? ' (anfitrión)' : ''}`
-		));
-		return Utils.html`<strong>Lobby de Random Royale</strong> &mdash; anfitrión: ${this.hostName}<br />` +
-			`<strong>Jugadores (${this.players.size}/${MAX_PLAYERS}):</strong> ${names.join(', ')}<br />` +
-			`<button class="button" name="send" value="/royale join">Unirme</button> ` +
-			`<button class="button" name="send" value="/royale leave">Salir</button> ` +
-			`<button class="button" name="send" value="/join view-royale-${this.roomid}">Abrir panel</button>`;
-	}
-}
-
-/** Drops a user from every lobby they are in (they went offline or changed name). */
-function removeFromLobbies(id: ID, what: string) {
-	for (const lobby of [...lobbies.values()]) {
-		if (lobby.has(id)) lobby.removePlayer(id, what);
-	}
-}
-
-/*********************************************************
- * Page
- *********************************************************/
-
-/**
- * Buttons on a page can't send room commands directly (the page is not the room),
- * so they go through `/msgroom`.
- */
-function pageCommand(roomid: RoomID, command: string) {
-	return `/msgroom ${roomid},/royale ${command}`;
-}
-
-export function renderLobbyPage(room: Room, lobby: RoyaleLobby | null, user: User): string {
-	let buf = `<div class="pad">`;
-	buf += `<button class="button" style="float: right" name="send" value="/join view-royale-${room.roomid}">` +
-		`<i class="fa fa-refresh"></i> Actualizar</button>`;
-	buf += `<h2>Random Royale</h2>`;
-	if (!lobby) {
-		buf += Utils.html`<p>No hay ningún lobby abierto en <strong>${room.title}</strong>.</p>`;
-		buf += `<button class="button" name="send" value="${pageCommand(room.roomid, 'new')}">Crear lobby</button>`;
-		return buf + `</div>`;
-	}
-
-	const isHost = lobby.host === user.id;
-	const joined = lobby.has(user);
-	buf += Utils.html`<p><strong>Anfitrión:</strong> ${lobby.hostName}</p>`;
-	buf += `<p><strong>Jugadores (${lobby.players.size}/${MAX_PLAYERS}):</strong></p><ol>`;
-	for (const id of lobby.players.keys()) {
-		buf += Utils.html`<li>${lobby.nameOf(id)}${id === lobby.host ? ' (anfitrión)' : ''}`;
-		if (isHost && id !== lobby.host) {
-			buf += ` <button class="button" name="send" value="${pageCommand(room.roomid, `kick ${id}`)}">Expulsar</button>`;
-		}
-		buf += `</li>`;
-	}
-	buf += `</ol><p>`;
-	if (!joined) {
-		buf += lobby.players.size >= MAX_PLAYERS ?
-			`<button class="button disabled" disabled>Lobby lleno</button> ` :
-			`<button class="button" name="send" value="${pageCommand(room.roomid, 'join')}">Unirme</button> `;
-	} else {
-		buf += `<button class="button" name="send" value="${pageCommand(room.roomid, 'leave')}">Salir</button> `;
-	}
-	if (isHost) {
-		buf += lobby.players.size >= MIN_PLAYERS ?
-			`<button class="button" name="send" value="${pageCommand(room.roomid, 'start')}"><strong>Iniciar batalla</strong></button>` :
-			`<button class="button disabled" disabled>Iniciar batalla (mínimo ${MIN_PLAYERS} jugadores)</button>`;
-	}
-	buf += `</p>`;
-
-	buf += `<h3>Reglas</h3><ul>`;
-	for (const line of describeRules(lobby.code)) buf += Utils.html`<li>${line}</li>`;
-	buf += `</ul>`;
-	buf += Utils.html`<p><strong>Código:</strong> <code>${lobby.code}</code></p>`;
-	if (isHost) {
-		buf += `<form data-submitsend="${pageCommand(room.roomid, 'rules {code}')}">` +
-			`<input name="code" class="textbox" size="60" placeholder="gen9randomroyale@@@..." /> ` +
-			`<button class="button" type="submit">Cambiar reglas</button></form>`;
-	}
-	buf += `<p><small>El número de jugadores se fija al empezar. El lobby se cierra tras ` +
-		`${LOBBY_IDLE_MS / 60000} minutos sin actividad.</small></p>`;
-	return buf + `</div>`;
-}
-
-export const pages: Chat.PageTable = {
-	royale(args, user) {
-		const room = this.requireRoom();
-		this.title = `[Royale]`;
-		if (!room.checkModjoin(user)) throw new Chat.ErrorMessage(`Acceso denegado.`);
-		return renderLobbyPage(room, lobbies.get(room.roomid) || null, user);
-	},
-};
-
-/*********************************************************
  * Commands
  *********************************************************/
-
-function requireLobbyRoom(context: Chat.CommandContext) {
-	const room = context.requireRoom();
-	if (room.type !== 'chat') throw new Chat.ErrorMessage(`Random Royale solo funciona en salas de chat.`);
-	return room;
-}
-
-function requireLobby(room: Room) {
-	const lobby = lobbies.get(room.roomid);
-	if (!lobby) throw new Chat.ErrorMessage(`No hay ningún lobby de Random Royale en esta sala. Crea uno con /royale new.`);
-	return lobby;
-}
 
 function requireNamed(user: User) {
 	if (!user.named) throw new Chat.ErrorMessage(`Elige un nombre de usuario antes de usar los presets.`);
 }
 
+function rulesHTML(code: string) {
+	return `<strong>Reglas de Random Royale</strong><ul>` +
+		describeRules(code).map(line => Utils.html`<li>${line}</li>`).join('') +
+		Utils.html`</ul><strong>Código:</strong> <code>${code}</code>`;
+}
+
 export const commands: Chat.ChatCommands = {
 	royale: {
-		'': 'status',
-		status(target, room, user) {
-			room = requireLobbyRoom(this);
-			const lobby = lobbies.get(room.roomid);
-			if (!lobby) return this.parse('/help royale');
-			this.sendReplyBox(lobby.summaryHTML());
-		},
-
-		new(target, room, user) {
-			room = requireLobbyRoom(this);
-			this.checkChat();
-			const existing = lobbies.get(room.roomid);
-			if (existing) {
-				throw new Chat.ErrorMessage(`Ya hay un lobby de Random Royale en esta sala (anfitrión: ${existing.hostName}). Usa /royale join para entrar.`);
+		'': 'help',
+		start(target, room, user) {
+			const battle = room?.battle;
+			if (!battle?.isRoyale) {
+				throw new Chat.ErrorMessage(`Usa /royale start dentro de una batalla de Random Royale que no haya empezado.`);
 			}
-			const { code, ignoredPlayerCount } = parseRules(target);
-			const lobby = new RoyaleLobby(room, user, code);
-			lobbies.set(room.roomid, lobby);
-			lobby.announceHTML(
-				Utils.html`${user.name} ha creado un lobby de Random Royale (de ${MIN_PLAYERS} a ${MAX_PLAYERS} jugadores). ` +
-				`<button class="button" name="send" value="/royale join">Unirme</button> ` +
-				`<button class="button" name="send" value="/join view-royale-${room.roomid}">Abrir panel</button>`
-			);
-			if (ignoredPlayerCount !== null) {
-				this.sendReply(`Player Count se ignora: se fija al empezar según los jugadores del lobby.`);
+			const error = battle.royaleStartNow(user);
+			if (error) throw new Chat.ErrorMessage(error);
+		},
+
+		setrules(target, room, user) {
+			const battle = room?.battle;
+			if (!battle?.isRoyale) {
+				throw new Chat.ErrorMessage(`Usa /royale setrules dentro de una batalla de Random Royale que no haya empezado.`);
 			}
-		},
-
-		join(target, room, user) {
-			room = requireLobbyRoom(this);
-			this.checkChat();
-			requireLobby(room).join(user);
-		},
-
-		leave(target, room, user) {
-			room = requireLobbyRoom(this);
-			requireLobby(room).leave(user);
-		},
-
-		kick(target, room, user) {
-			room = requireLobbyRoom(this);
-			requireLobby(room).kick(user, target);
+			if (!target.trim()) return this.parse('/help royale');
+			const { code } = parseRules(target);
+			const error = battle.royaleSetRules(user, code);
+			if (error) throw new Chat.ErrorMessage(error);
+			room!.add(Utils.html`|raw|<div class="infobox"><strong>${user.name}</strong> cambió las reglas.<br />` +
+				rulesHTML(code) + `</div>`).update();
 		},
 
 		rules(target, room, user) {
-			room = requireLobbyRoom(this);
-			const lobby = requireLobby(room);
-			if (!target.trim()) {
-				if (!this.runBroadcast()) return;
-				return this.sendReplyBox(
-					`<strong>Reglas del lobby</strong><ul>` +
-					describeRules(lobby.code).map(line => Utils.html`<li>${line}</li>`).join('') +
-					`</ul>`
-				);
+			let code: string;
+			if (target.trim()) {
+				code = parseRules(target).code;
+			} else if (room?.battle?.isRoyale) {
+				code = room.battle.format;
+			} else {
+				return this.parse('/help royale');
 			}
-			const { ignoredPlayerCount } = lobby.setRules(user, target);
-			if (ignoredPlayerCount !== null) {
-				this.sendReply(`Player Count se ignora: se fija al empezar según los jugadores del lobby.`);
-			}
-		},
-
-		start(target, room, user) {
-			room = requireLobbyRoom(this);
-			requireLobby(room).start(user);
-		},
-
-		code(target, room, user) {
-			room = requireLobbyRoom(this);
-			const lobby = requireLobby(room);
 			if (!this.runBroadcast()) return;
-			this.sendReplyBox(Utils.html`<strong>Código:</strong> <code>${lobby.code}</code>`);
+			this.sendReplyBox(rulesHTML(code));
 		},
 
 		save(target, room, user) {
@@ -639,9 +304,8 @@ export const commands: Chat.ChatCommands = {
 			if (!rawName) return this.parse('/help royale');
 			let input = rawCode;
 			if (!input) {
-				const lobby = room && lobbies.get(room.roomid);
-				if (lobby?.host !== user.id) throw new Chat.ErrorMessage(`Uso: /royale save [nombre], [código]`);
-				input = lobby.code;
+				if (!room?.battle?.isRoyale) throw new Chat.ErrorMessage(`Uso: /royale save [nombre], [código]`);
+				input = room.battle.format;
 			}
 			const { code } = parseRules(input);
 			const name = rawName.replace(/\s+/g, ' ');
@@ -659,14 +323,9 @@ export const commands: Chat.ChatCommands = {
 			if (!preset) {
 				throw new Chat.ErrorMessage(`No tienes ningún preset llamado "${target.trim()}". Mira tu lista con /royale presets.`);
 			}
-			const lobby = room && lobbies.get(room.roomid);
-			if (lobby?.host === user.id) {
-				lobby.setRules(user, preset.code);
-				return this.sendReply(`Preset "${preset.name}" cargado en el lobby.`);
-			}
 			this.sendReplyBox(
 				Utils.html`<strong>${preset.name}:</strong> <code>${preset.code}</code><br />` +
-				`Para usarlo: <code>/royale new ${Utils.escapeHTML(preset.code)}</code> o, siendo anfitrión, <code>/royale rules ...</code>`
+				Utils.html`Para usarlo: <code>/challenge [usuario], ${preset.code}</code>`
 			);
 		},
 
@@ -698,40 +357,13 @@ export const commands: Chat.ChatCommands = {
 		},
 	},
 	royalehelp: [
-		`/royale new [código o reglas] - Crea un lobby de Random Royale en esta sala; quien lo crea es el anfitrión. Sin argumentos usa las reglas por defecto.`,
-		`/royale join - Entra en el lobby (máximo ${MAX_PLAYERS} jugadores).`,
-		`/royale leave - Sale del lobby. Si eres el anfitrión, el puesto pasa al siguiente jugador.`,
-		`/royale kick [usuario] - El anfitrión expulsa a un jugador del lobby.`,
-		`/royale rules [código o reglas] - El anfitrión cambia las reglas. Sin argumentos muestra las reglas actuales.`,
-		`/royale start - El anfitrión inicia la batalla con 2 a ${MAX_PLAYERS} jugadores; Player Count se fija al número de jugadores unidos.`,
-		`/royale code - Muestra el código compartible de las reglas.`,
-		`/royale save [nombre], [código] - Guarda un preset de reglas (máximo ${MAX_PRESETS} por usuario). Sin código, guarda las reglas de tu lobby.`,
-		`/royale load [nombre] - Carga un preset en tu lobby (o muestra su código).`,
-		`/royale presets - Lista tus presets. /royale deletepreset [nombre] - Borra uno.`,
+		`Random Royale: reta a alguien con <code>/challenge [usuario], gen9randomroyale</code> (o con un código de reglas). ` +
+		`La batalla tiene ${MAX_PLAYERS} puestos: invita al resto con «Add Player».`,
+		`/royale start - Quien dirige la sala de espera (quien retó, o quien lo sustituyó al salir) empieza la batalla ya, con los ${MIN_PLAYERS} o más jugadores que hayan entrado.`,
+		`/royale setrules [código] - Quien dirige la sala de espera cambia las reglas antes de empezar (también con el botón «⚙ Reglas»).`,
+		`/royale rules [código] - Muestra las reglas de un código, o las de esta batalla.`,
+		`/royale save [nombre], [código] - Guarda un preset de reglas (máximo ${MAX_PRESETS} por usuario). Sin código, guarda las reglas de esta batalla.`,
+		`/royale load [nombre] - Muestra el código de un preset. /royale presets - Lista tus presets. /royale deletepreset [nombre] - Borra uno.`,
 		`Un código tiene la forma <code>gen9randomroyale@@@!!Royale Eras = 7/8/9, Royale Unique Species, !Royale Bounty Mod</code>; también vale escribir solo las reglas.`,
 	],
 };
-
-export const handlers: Chat.Handlers = {
-	onDisconnect(user) {
-		removeFromLobbies(user.id, 'se desconectó y salió del lobby');
-	},
-	onRename(user, oldID, newID) {
-		if (oldID === newID) return;
-		removeFromLobbies(oldID, 'cambió de nombre y salió del lobby');
-	},
-	onRenameRoom(oldID, newID) {
-		const lobby = lobbies.get(oldID);
-		if (!lobby) return;
-		lobbies.delete(oldID);
-		lobby.roomid = newID;
-		lobbies.set(newID, lobby);
-	},
-	onRoomDestroy(roomid) {
-		lobbies.get(roomid as RoomID)?.close();
-	},
-};
-
-export function destroy() {
-	for (const lobby of [...lobbies.values()]) lobby.close();
-}

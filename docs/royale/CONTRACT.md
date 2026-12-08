@@ -12,7 +12,7 @@ Fuente de verdad para los agentes. Si algo del código contradice este contrato,
 
 | Regla (id) | Tipo | Defecto | Quién implementa el comportamiento |
 |---|---|---|---|
-| `Player Count = N` (`playercount`) | valor 2–8 | 4 | Motor: `Format#playerCount` lo lee |
+| `Player Count = N` (`playercount`) | valor 2–8; en Random Royale se cambia con `!!` | 8 (en el ruleset; «Empezar ya» lo fija a los jugadores que haya) | Motor: `Format#playerCount` lo lee |
 | `Royale Eras = 5/6/7/8/9` | valor (lista con `/`, normalizada y ordenada) | 5/6/7/8/9 | Generador |
 | `Royale Era Weights = equal\|species` | valor | equal | Generador |
 | `Royale Gimmicks = mega/z/dynamax/tera` o `none` | valor | las 4 | Generador (qué sets salen) + Mod (qué se permite en batalla) |
@@ -24,14 +24,15 @@ Fuente de verdad para los agentes. Si algo del código contradice este contrato,
 | `Royale Bounty Mod` | interruptor | activado | Mod |
 | `Royale Close Range Mod` | interruptor | **desactivado** (el usuario quiere que los ataques de área golpeen a todos; no se ofrece en el panel) | **Motor** (geometría) |
 | `Royale Storm = T` | entero, 0 = apagado | 20 | Mod |
+| `Royale Trainers` | interruptor, solo visual (`|rule|Royale Trainers: …`) | **desactivado** | **Cliente** (escena más ancha con el entrenador de cada jugador) |
 
 **Sintaxis del código compartible.** Para cambiar un valor que ya está en el formato se usa `!!`; para quitar un interruptor, `!`. Ejemplo:
 
-`gen9randomroyale@@@!!Player Count = 8, !!Royale Eras = 7/8/9, Royale Unique Species, !Royale Bounty Mod, !!Royale Storm = 0, Royale Min Mega = 1`
+`gen9randomroyale@@@!!Player Count = 6, !!Royale Eras = 7/8/9, Royale Unique Species, !Royale Bounty Mod, !!Royale Storm = 0, Royale Min Mega = 1`
 
 Los nombres e ids de las reglas **no cambian** sin pasar por el líder.
 
-`!!Player Count = 4` da error por redundante (4 es el valor por defecto): con 4 jugadores, no se escribe. El lobby ya lo hace así.
+`Player Count = 8` **está** en el ruleset de Random Royale, así que se cambia con `!!Player Count = N`. El panel no lo usa: la batalla abre 8 puestos y se empieza antes con «Empezar ya».
 
 ## 2. Era de cada Pokémon
 - El generador pone en cada set `royaleEra: 5|6|7|8|9`.
@@ -89,19 +90,20 @@ Los mensajes de batalla van en español, con `this.add('-message', …)`, como m
 
 ## 6. Servidor
 - **Ranuras:** `p1..p8` en `server/room-battle.ts`, `rooms.ts`, `sockets.ts` (canales) y `/addplayer` (hasta `playerCount`).
-- **Lobby (`/royale`, plugin `server/chat-plugins/royale.ts`).** Los comandos son la API que usará el panel del cliente:
+- **Reto con 8 puestos.** El formato lleva `Player Count = 8` en su ruleset (por eso un código que cambie el número de jugadores usa `!!Player Count = N`). `/challenge usuario, gen9randomroyale@@@...` crea la batalla con los puestos vacíos (`delayedStart: 'multi'`) y el que reta invita con «Add Player» (`/addplayer`).
+- **Líder (`RoomBattle#royaleLeaderId`, `royaleLeader()`, `royalePassLeader()`).** Al principio, quien reta (`p1`). Si sale del juego (`leaveGame`) o de la sala (`onLeave`) antes de empezar, pasa a otro jugador al azar, mejor uno que esté en la sala, y se anuncia en el registro.
+- **Cambiar reglas (`RoomBattle#royaleSetRules`).** Solo el líder y antes de empezar: cambia `battle.format`, sustituye el simulador (`royaleRestartSim`) y le vuelve a mandar los jugadores que ya entraron. Si luego se llenan los 8 puestos, empieza sola con las reglas nuevas.
+- **Empezar antes (`RoomBattle#royaleStartNow`, `server/room-battle.ts`).** Solo el líder, sin empezar, con 2 o más jugadores conectados. El simulador aún no ha arrancado (espera todos los puestos), así que se **sustituye** por uno nuevo con `royaleFormatForPlayers(format, N)` (añade `!!Player Count = N`), y los jugadores pasan a `p1..pN` en su orden. `listen()` ignora el stream viejo. Los botones «Empezar ya» y «⚙ Reglas» (`/royalepanel <sala> <código>`, comando del cliente) los dibuja `sendInviteForm` (`royaleStartHTML`) solo para el líder y se refresca con cada entrada o salida.
+- **Comandos (`/royale`, plugin `server/chat-plugins/royale.ts`):**
 
 | Comando | Qué hace |
 |---|---|
-| `/royale new [código o reglas]` | crea el lobby en la sala; quien lo crea es el anfitrión |
-| `/royale join` · `/royale leave` | un jugador entra o sale |
-| `/royale kick <usuario>` | el anfitrión saca a alguien |
-| `/royale rules <código>` | el anfitrión cambia las reglas |
-| `/royale start` | solo el anfitrión, con 2–8 jugadores; fija `Player Count` = jugadores unidos y crea la batalla con `Rooms.createBattle` |
-| `/royale code` | imprime el código compartible validado |
-| `/royale save <nombre>, <código>` · `/royale load <nombre>` · `/royale presets` · `/royale deletepreset <nombre>` | presets por usuario en `config/chat-plugins/royale-presets.json` (máximo 20 por usuario) |
+| `/royale start` | dentro de la batalla: el líder la empieza ya con los jugadores que hay |
+| `/royale setrules <código>` | dentro de la batalla, antes de empezar: el líder cambia las reglas (se anuncian en el registro) |
+| `/royale rules [código]` | describe un código, o las reglas de la batalla actual |
+| `/royale save <nombre>[, <código>]` · `/royale load <nombre>` · `/royale presets` · `/royale deletepreset <nombre>` | presets por usuario en `config/chat-plugins/royale-presets.json` (máximo 20 por usuario); sin código guarda las reglas de la batalla |
 
-- Página HTML mínima `view-royale-<id>` con el estado del lobby; el panel bonito lo hace el cliente.
+- El panel del cliente abre el formulario de reto (`challenge-<usuario>`) con el código ya puesto. Abierto con `/royalepanel <sala> <código>`, edita las reglas de esa sala de espera y las manda con `/royale setrules`.
 
 ## 7. Cliente (fase 2, después)
 - 4 Pokémon arriba y 4 abajo, sin barra horizontal si cabe.

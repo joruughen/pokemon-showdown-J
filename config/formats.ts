@@ -119,10 +119,13 @@ export const Formats: import('../sim/dex-formats').FormatList = [
 		team: 'random',
 		gameType: 'freeforall',
 		tournamentShow: false,
+		searchShow: false,
 		rated: false,
+		// 8 slots; the challenger can start early with 2 or more (RoomBattle#royaleStartNow sets Player Count then)
 		ruleset: [
+			'Player Count = 8',
 			'Species Clause', 'HP Percentage Mod', 'Cancel Mod', 'Sleep Clause Mod', 'Illusion Level Mod',
-			'Player Count = 4', 'Royale Eras = 5/6/7/8/9', 'Royale Era Weights = equal',
+			'Royale Eras = 5/6/7/8/9', 'Royale Era Weights = equal',
 			'Royale Gimmicks = mega/z/dynamax/tera', 'Royale Era Traits',
 			'Royale Harass Mod', 'Royale Revenge Mod', 'Royale Bounty Mod', 'Royale Storm = 20',
 		],

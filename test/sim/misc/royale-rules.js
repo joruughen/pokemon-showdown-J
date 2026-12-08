@@ -12,7 +12,9 @@ let battle;
 
 /** Creates a Royale battle. `rules` is an optional custom-rule string, e.g. '!Royale Harass Mod'. */
 function createRoyale(teams, rules = '') {
-	return common.createBattle({ formatid: rules ? `${FORMAT}@@@${rules}` : FORMAT }, teams);
+	// the format has 8 slots: set it to the number of teams
+	const all = [teams.length !== 8 ? `!!Player Count = ${teams.length}` : '', rules].filter(Boolean).join(',');
+	return common.createBattle({ formatid: all ? `${FORMAT}@@@${all}` : FORMAT }, teams);
 }
 
 /** Splashing filler Pokemon for slots that should just sit there. */
@@ -755,5 +757,20 @@ describe('Royale: Storm', () => {
 		for (const side of battle.sides) {
 			assert.equal(side.active[0].maxhp - side.active[0].hp, Math.floor(side.active[0].maxhp / 16));
 		}
+	});
+});
+
+describe('Royale: Trainers', () => {
+	afterEach(() => {
+		battle.destroy();
+	});
+
+	it('should only tell the client to show the trainers (display only)', () => {
+		const teams = () => [filler(9), filler(9), filler(9), filler(9)];
+		battle = createRoyale(teams(), 'Royale Trainers');
+		assert(battle.log.some(line => line.startsWith('|rule|Royale Trainers:')));
+		battle.destroy();
+		battle = createRoyale(teams());
+		assert(!battle.log.some(line => line.startsWith('|rule|Royale Trainers')));
 	});
 });

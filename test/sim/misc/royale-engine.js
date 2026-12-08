@@ -52,14 +52,14 @@ describe('Royale engine: N-player free-for-all', () => {
 	describe('Format#playerCount', () => {
 		it('should honour the Player Count rule in free-for-all formats only', () => {
 			assert.equal(Dex.formats.get('gen9freeforall').playerCount, 4);
-			assert.equal(Dex.formats.get('gen9randomroyale').playerCount, 4);
-			assert.equal(Dex.formats.get('gen9randomroyale@@@!!Player Count = 8').playerCount, 8);
+			assert.equal(Dex.formats.get('gen9randomroyale').playerCount, 8);
 			assert.equal(Dex.formats.get('gen9randomroyale@@@!!Player Count = 2').playerCount, 2);
+			assert.equal(Dex.formats.get('gen9freeforall@@@Player Count = 8').playerCount, 8);
 			assert.equal(Dex.formats.get('gen9freeforall@@@Player Count = 6').playerCount, 6);
 			assert.equal(Dex.formats.get('gen9ou').playerCount, 2);
 			assert.equal(Dex.formats.get('gen9doublesou').playerCount, 2);
 			assert.equal(Dex.formats.get('gen8multirandombattle').playerCount, 4);
-			assert.throws(() => Dex.formats.validate('gen9randomroyale@@@!!Player Count = 9'));
+			assert.throws(() => Dex.formats.validate('gen9randomroyale@@@Player Count = 9'));
 			assert.throws(() => Dex.formats.validate('gen9ou@@@Player Count = 3'));
 		});
 	});

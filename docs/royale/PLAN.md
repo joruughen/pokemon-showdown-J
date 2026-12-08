@@ -37,6 +37,16 @@ Repos:
 - **Nombre:** «Random Royale».
 - **Agentes:** hasta 4 a la vez.
 
+**Tercera ronda (2026-12-09, tras la prueba en vivo):**
+- **Se entra por reto**, no por una sala de espera en el chat: el reto de Random Royale abre la batalla con **8 puestos** (4 arriba y 4 abajo) y el que reta **puede empezar cuando quiera con 2 o más** («Empezar ya»). Si se llenan los 8, empieza sola.
+- **Solo por invitación:** el que reta añade a los demás con «Add Player» y el invitado acepta.
+- **Se quita la sala de espera del chat** (`/royale new/join/leave/kick`, página `view-royale-*`). El panel «Crear Random Royale» pasa a abrir el reto con las reglas elegidas; los presets y el código se mantienen.
+
+**Cuarta ronda (2026-12-09):**
+- **Líder de la sala de espera:** quien reta la dirige: solo él cambia las reglas (botón «⚙ Reglas», abre el panel) y empieza. Si sale de la batalla o de la sala antes de empezar, otro jugador al azar pasa a dirigirla (prefiere a uno que esté en la sala). Invitar puede cualquier jugador.
+- **Retar desde «Find a user»:** con Random Royale elegido, el formulario de reto tiene «Configurar Random Royale», que abre el panel con ese rival.
+- **Entrenadores** (regla `Royale Trainers`, opcional, apagada por defecto): bloque de entrenador estilo FFA clásico, escena más ancha y alta, y sin tarjeta ni barra de color en las barras de vida.
+
 ---
 
 ## 2. Qué dice el código (resumen del análisis)
@@ -160,7 +170,7 @@ Todas son reglas que se marcan con una casilla al crear la partida: vienen activ
   - invitar jugadores.
 - **Guardar:** con nombre (presets en el servidor) y **Copiar código**, que es la cadena `gen9randomroyale@@@reglas`.
 - El servidor valida la cadena. También funciona en `/challenge` y `/tour rules`.
-- **Lobby N jugadores en el servidor:** el anfitrión crea, los demás se unen y empieza cuando está lleno o cuando el anfitrión lo inicia.
+- **Sala de espera = la batalla del reto** (decisión del 2026-12-09, §1): 8 puestos, invitaciones con «Add Player» y «Empezar ya» y «⚙ Reglas» para quien dirige la sala (quien retó, o quien lo sustituyó). La sala de espera del chat se quitó.
 
 ---
 

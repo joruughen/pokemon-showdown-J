@@ -9,7 +9,7 @@
 
 ## Royale
 - Ranuras `p1..p8`: `room-battle.ts` (`MAX_BATTLE_PLAYERS`, `slotForNum`, `numForSlot`, `getPlayerBySlot`), `rooms.ts`, `sockets.ts` (canales 0–8) y `/addplayer`.
-- Lobby: `chat-plugins/royale.ts`. Comandos en `/royale help`. Página `view-royale-<roomid>`; sus botones usan `/msgroom <roomid>,/royale …`.
+- Reto con 8 puestos y «Empezar ya»: `RoomBattle#royaleStartNow`, `royaleStartHTML` y `royaleFormatForPlayers` en `room-battle.ts`. Líder de la sala de espera (`royaleLeader`, `royalePassLeader`) y cambio de reglas antes de empezar (`royaleSetRules`). Comandos en `chat-plugins/royale.ts` (`/royale help`). No hay sala de espera en el chat.
 - Presets: `config/chat-plugins/royale-presets.json`, máximo 20 por usuario.
-- Tests: `test/server/royale.js` (incluye partidas reales de 2, 4 y 8 jugadores).
+- Tests: `test/server/royale.js` (retos que empiezan antes con 2, 3, 5 y 7 jugadores, y con los 8; líder y `/royale setrules`).
 - Textos traducibles (`this.TL`): no cambiar los originales. Si no, hay que tocar todas las carpetas de `translations/`.

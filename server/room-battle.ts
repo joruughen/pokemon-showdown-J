@@ -12,7 +12,7 @@
  */
 
 import { execSync } from "child_process";
-import { ProcessManager, type Streams } from '../lib';
+import { ProcessManager, type Streams, Utils } from '../lib'; // Royale: Utils
 import { BattleStream } from "../sim/battle-stream";
 import { RoomGamePlayer, RoomGame } from "./room-game";
 import * as ConfigLoader from './config-loader';
@@ -72,6 +72,24 @@ export function slotForNum(num: number): SideID {
 export function numForSlot(slot: string): number {
 	const match = /^p([1-8])$/.exec(slot);
 	return match ? parseInt(match[1]) : 0;
+}
+
+/**
+ * Royale: `format` (with or without custom rules) set to exactly `count` players.
+ * Any `Player Count` entry of the custom rules is replaced.
+ */
+export function royaleFormatForPlayers(format: string, count: number): string {
+	const split = format.indexOf('@@@');
+	const base = split < 0 ? format : format.slice(0, split);
+	const rules = (split < 0 ? '' : format.slice(split + 3)).split(',')
+		.map(rule => rule.trim()).filter(rule => rule && toID(rule.split('=')[0]) !== 'playercount');
+	const baseCount = Dex.formats.getRuleTable(Dex.formats.get(base, true)).valueRules.get('playercount');
+	if (!baseCount) {
+		rules.push(`Player Count = ${count}`);
+	} else if (parseInt(baseCount) !== count) {
+		rules.push(`!!Player Count = ${count}`);
+	}
+	return rules.length ? `${base}@@@${rules.join(',')}` : base;
 }
 
 export class RoomBattlePlayer extends RoomGamePlayer<RoomBattle> {
@@ -524,7 +542,8 @@ export class RoomBattle extends RoomGame<RoomBattlePlayer> {
 	override readonly room!: GameRoom;
 	override readonly title: string;
 	override readonly allowRenames: boolean;
-	readonly format: string;
+	// Royale: not readonly, the leader of a Random Royale waiting room can change the rules (`royaleSetRules`)
+	format: string;
 	/** Will exist even if the game is unrated, in case it's later forced to be rated */
 	readonly ladder: string;
 	readonly gameType: string | undefined;
@@ -538,7 +557,12 @@ export class RoomBattle extends RoomGame<RoomBattlePlayer> {
 	 * userid that requested extraction -> playerids that accepted the extraction
 	 */
 	readonly allowExtraction: { [k: string]: Set<ID> } = {};
-	readonly stream: Streams.ObjectReadWriteStream<string>;
+	// Royale: not readonly, `royaleStartNow` replaces the sim before the battle starts
+	stream: Streams.ObjectReadWriteStream<string>;
+	/** Royale: a Random Royale battle (the challenger can start it before every slot is filled). */
+	readonly isRoyale: boolean;
+	/** Royale: userid of the waiting room's leader (configures the rules and starts): the challenger, or who took over. */
+	royaleLeaderId: ID = '';
 	override readonly timer: RoomBattleTimer;
 	started = false;
 	active = false;
@@ -582,6 +606,7 @@ export class RoomBattle extends RoomGame<RoomBattlePlayer> {
 		this.rated = options.rated === true ? 1 : options.rated || 0;
 		this.ladder = typeof format.rated === 'string' ? toID(format.rated) : options.format;
 		this.playerCap = format.playerCount;
+		this.isRoyale = format.mod === 'royale'; // Royale
 
 		this.stream = PM.createStream();
 
@@ -628,6 +653,7 @@ export class RoomBattle extends RoomGame<RoomBattlePlayer> {
 				player.hasTeam = true;
 			}
 		}
+		if (this.isRoyale) this.royaleLeaderId = this.p1?.id || ''; // Royale
 		this.timer = new RoomBattleTimer(this);
 		if (Config.forcetimer || this.format.includes('blitz')) this.timer.start();
 		this.start();
@@ -731,7 +757,7 @@ export class RoomBattle extends RoomGame<RoomBattlePlayer> {
 			Rooms.global.onCreateBattleRoom(users, this.room, { rated: this.rated });
 			this.started = true;
 			this.room.add(`|uhtmlchange|invites|`);
-		} else if (!this.started && this.invitesFull()) {
+		} else if (!this.started && (this.invitesFull() || this.isRoyale)) { // Royale: refresh the start button
 			this.sendInviteForm(true);
 		}
 		if (user.inRooms.has(this.roomid)) this.onConnect(user);
@@ -752,6 +778,10 @@ export class RoomBattle extends RoomGame<RoomBattlePlayer> {
 		Chat.runHandlers('onBattleLeave', user, this.room);
 
 		this.updatePlayer(player, null);
+		if (this.isRoyale && !this.started) { // Royale: pass the leadership on and refresh the start button
+			this.royalePassLeader(user.id);
+			this.sendInviteForm(true);
+		}
 		this.room.update();
 		return true;
 	}
@@ -762,9 +792,11 @@ export class RoomBattle extends RoomGame<RoomBattlePlayer> {
 
 	async listen() {
 		let disconnected = false;
+		const stream = this.stream; // Royale: `royaleStartNow` may replace the stream; the old one is ignored
 		try {
-			for await (const next of this.stream) {
+			for await (const next of stream) {
 				if (!this.room) return; // room deleted in the middle of simulation
+				if (stream !== this.stream) return; // Royale
 				this.receive(next.split('\n'));
 			}
 		} catch (err: any) {
@@ -776,6 +808,7 @@ export class RoomBattle extends RoomGame<RoomBattlePlayer> {
 				Monitor.crashlog(err, 'A sim stream');
 			}
 		}
+		if (stream !== this.stream) return; // Royale: replaced on purpose
 		if (!this.ended) {
 			this.room.add(`|bigerror|The simulator process crashed. We've been notified and will fix this ASAP.`);
 			if (!disconnected) Monitor.crashlog(new Error(`Sim stream interrupted`), `A sim stream`);
@@ -1036,6 +1069,10 @@ export class RoomBattle extends RoomGame<RoomBattlePlayer> {
 		}
 	}
 	override onLeave(user: User, oldUserid?: ID) {
+		// Royale: a leader who leaves the waiting room passes the leadership on
+		if (this.isRoyale && !this.started && !this.ended && this.royalePassLeader(oldUserid || user.id)) {
+			this.sendInviteForm(true);
+		}
 		const player = this.playerTable[oldUserid || user.id];
 		if (player?.active) {
 			player.sendRoom(`|request|null`);
@@ -1284,8 +1321,123 @@ export class RoomBattle extends RoomGame<RoomBattlePlayer> {
 		}
 		connection.sendTo(
 			this.room,
-			`|uhtmlchange|invites|<div class="broadcast broadcast-blue"><strong>This battle needs more players to start</strong><br /><br />${playerForms.join(``)}</div>`
+			`|uhtmlchange|invites|<div class="broadcast broadcast-blue"><strong>This battle needs more players to start</strong><br /><br />${playerForms.join(``)}${this.royaleStartHTML(connection)}</div>`
 		);
+	}
+
+	/** Royale: the leader of a Random Royale waiting room: the challenger, or who took over when they left. */
+	royaleLeader(): RoomBattlePlayer | null {
+		const joined = this.players.filter(player => player.id);
+		return joined.find(player => player.id === this.royaleLeaderId) || joined[0] || null;
+	}
+
+	/**
+	 * Royale: if `userid` leads the waiting room, a random other player takes over (one who is in the room,
+	 * if there is one). Returns true if the leadership changed.
+	 */
+	royalePassLeader(userid: ID) {
+		if (!this.isRoyale || this.started || userid !== this.royaleLeaderId) return false;
+		const others = this.players.filter(player => player.id && player.id !== userid);
+		if (!others.length) return false;
+		const present = others.filter(player => player.active);
+		const next = Utils.randomElement(present.length ? present : others);
+		this.royaleLeaderId = next.id;
+		this.room.add(Utils.html`|raw|<div class="broadcast-blue"><strong>${next.name}</strong> dirige ahora la sala de espera: ` +
+			`configura las reglas y empieza la batalla.</div>`);
+		this.room.update();
+		return true;
+	}
+
+	/** Royale: the leader's "start now" and "rules" buttons (other players see who leads). */
+	royaleStartHTML(viewer: Connection | User) {
+		const leader = this.isRoyale ? this.royaleLeader() : null;
+		if (!leader) return '';
+		const viewerId = ('user' in viewer ? viewer.user : viewer).id;
+		const joined = this.players.filter(player => player.id).length;
+		// the rules in Spanish come from the Royale chat plugin (`describeRules`), if it is loaded
+		const describe = (Chat.plugins.royale as { describeRules?: (code: string) => string[] } | undefined)?.describeRules;
+		const rules = `<details open><summary><strong>Reglas de la partida</strong></summary><ul>` +
+			(describe ? describe(this.format) : [this.format]).map(line => Utils.html`<li>${line}</li>`).join('') +
+			`</ul></details>`;
+		if (viewerId !== leader.id) {
+			return `<br />${rules}` + Utils.html`<small>${leader.name} dirige la sala: configura las reglas y puede empezar ` +
+				`en cualquier momento con 2 o más jugadores.</small>`;
+		}
+		return `<br />${rules}<button class="button" name="send" value="/royale start"${joined < 2 ? ' disabled' : ''}>` +
+			`<strong>Empezar ya (${joined} jugadores)</strong></button> ` +
+			Utils.html`<button class="button" name="cmd" value="/royalepanel ${this.roomid} ${this.format}">⚙ Reglas</button> ` +
+			`<small>o espera a llenar los ${this.playerCap} puestos</small>`;
+	}
+
+	/** Royale: a new simulator for `formatid`, before the battle starts (the old one is destroyed and ignored). */
+	royaleRestartSim(formatid: string) {
+		void this.stream.destroy();
+		this.stream = PM.createStream();
+		void this.stream.write(`>start ` + JSON.stringify({
+			formatid,
+			roomid: this.roomid,
+			rated: '',
+			seed: this.options.seed,
+		}));
+		void this.listen();
+	}
+
+	/**
+	 * Royale: the leader changes the rules of the waiting room (`code` is validated, without `Player Count`).
+	 * The simulator is replaced and gets the players who already joined. Returns an error message (Spanish) or null.
+	 */
+	royaleSetRules(user: User, code: string): string | null {
+		if (!this.isRoyale) return `Esta batalla no es de Random Royale.`;
+		if (this.started || this.ended) return `La batalla ya ha empezado: ya no se pueden cambiar las reglas.`;
+		const leader = this.royaleLeader();
+		if (user.id !== leader?.id) return `Solo ${leader?.name || 'quien dirige la sala'} puede cambiar las reglas.`;
+
+		this.format = code;
+		this.royaleRestartSim(royaleFormatForPlayers(code, this.playerCap));
+		for (const player of this.players) {
+			if (!player.id) continue;
+			void this.stream.write(`>player ${player.slot} ` + JSON.stringify({
+				name: player.name, avatar: player.getUser()?.avatar || '',
+			}));
+		}
+		this.sendInviteForm(true);
+		return null;
+	}
+
+	/**
+	 * Royale: starts a Random Royale battle before every slot is filled, with the players who joined (2 or more).
+	 * The sim waits for every slot and hasn't started, so it is replaced by one for exactly that many players;
+	 * the players keep their order and move to p1..pN. Returns an error message (Spanish) or null.
+	 */
+	royaleStartNow(user: User): string | null {
+		if (!this.isRoyale) return `Esta batalla no es de Random Royale.`;
+		if (this.started || this.ended) return `La batalla ya ha empezado.`;
+		const leader = this.royaleLeader();
+		if (user.id !== leader?.id) return `Solo ${leader?.name || 'quien dirige la sala'} puede empezar la batalla.`;
+		const users = this.players.filter(player => player.id).map(player => player.getUser());
+		if (users.length < 2) return `Hacen falta al menos 2 jugadores para empezar.`;
+		if (users.some(u => !u?.connected)) return `Algún jugador no está conectado: espera a que vuelva.`;
+
+		this.royaleRestartSim(royaleFormatForPlayers(this.format, users.length));
+
+		for (const player of this.players) {
+			this[player.slot] = null!;
+			player.destroy();
+		}
+		this.players = [];
+		this.playerTable = {};
+		this.playerCount = 0;
+		this.playerCap = users.length;
+		for (const u of users as User[]) this.setPlayerUser(this.addPlayer(null)!, u);
+
+		Rooms.global.onCreateBattleRoom(users as User[], this.room, { rated: this.rated });
+		this.started = true;
+		this.room.add(`|uhtmlchange|invites|`);
+		for (const u of users as User[]) {
+			if (u.inRooms.has(this.roomid)) this.onConnect(u);
+		}
+		this.room.update();
+		return null;
 	}
 
 	override destroy() {

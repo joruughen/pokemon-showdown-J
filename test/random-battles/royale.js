@@ -242,7 +242,7 @@ describe('[Gen 9] Random Royale team generator', () => {
 	});
 
 	it('keeps royaleEra on pokemon.set in a battle', () => {
-		const battle = new Battle({ formatid: BASE, seed: [1, 2, 3, 4] });
+		const battle = new Battle({ formatid: `${BASE}@@@!!Player Count = 4`, seed: [1, 2, 3, 4] });
 		for (const [i, side] of ['p1', 'p2', 'p3', 'p4'].entries()) {
 			battle.setPlayer(side, { seed: [i, i, i, i + 1] });
 		}
