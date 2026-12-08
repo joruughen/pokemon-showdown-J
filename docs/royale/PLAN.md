@@ -191,6 +191,13 @@ Se prueba con tests y simulaciones, sin interfaz.
 ### Fase 2 — Cliente (fork)
 Protocolo con número de jugadores, `Side` hasta N, escena de 2 filas con desplazamiento, etiquetas con el dueño, selector de objetivo, vista previa de 8 equipos y panel de creación con globos.
 
+### Despliegue (decisiones del usuario, 2026-12-08)
+- **Dirección:** `https://showdownr.helicocraft.com`, en el servidor del amigo (`averagesv`, Ubuntu 24.04), por un túnel de Cloudflare como `pokefocus.helicocraft.com`. Un subdominio de dos niveles no lo cubre el certificado gratis de Cloudflare.
+- **Nombres:** libres y sin contraseña (`noguestsecurity`). El servidor de cuentas oficial no sirve desde otro dominio. El cliente manda `/trn nombre` directamente a cualquier servidor con `registered: false` (`client-main.ts`, `changeName`).
+- **Cliente:** `testclient-new.html` fuera de `localhost` se conecta por HTTPS (443) al mismo dominio con `registered: false`. Los datos (Pokédex, sprites) siguen viniendo de `play.pokemonshowdown.com`, como en local.
+- **Servidor:** `config/config.js` de producción con `bindaddress = '127.0.0.1'` (solo el túnel llega), `proxyip = ['127.0.0.0/8']` (IP real de cada jugador desde `X-Forwarded-For`) y `noguestsecurity = true`; `nothrottle` sigue en `false`.
+- **Cómo se monta:** el usuario pega los comandos en el servidor (sin dar acceso SSH). Un servidor web local sirve el cliente en `/` (`/` → `testclient-new.html`) y pasa `/showdown/` al servidor de PS en `127.0.0.1:8000`; el túnel apunta a ese servidor web. Servicios con systemd. Node ≥ 24.12 (lo pide la compilación del cliente; el servidor pide ≥ 22.18).
+
 ### Fase 3 — Extras
 El Público (votan los eliminados), marcador y reglamentos rotativos al estilo de Champions.
 
